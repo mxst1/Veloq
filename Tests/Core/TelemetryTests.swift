@@ -131,5 +131,30 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(d.moving, 7200)
         XCTAssertEqual(d.segment, 0)
     }
+
+    func testFreshPositionsWithUnknownReceiverSpeedAccuracy() throws {
+        // Core Location can report a numerical receiver velocity while its
+        // uncertainty remains -1 (including the native Simulator route).
+        // Don't trust that velocity or invent uncertainty: use displacement.
+        var e = TelemetryEngine()
+        var d = Drive(started: start, checkpoint: start)
+        for second in 0...5 {
+            var sample = fix(Double(second), Double(second) * 20, speed: 20)
+            sample.horizontalAccuracy = 5
+            sample.speedAccuracy = -1
+            let p = try XCTUnwrap(put(&e, sample))
+            XCTAssertNil(p.receiverSpeed)
+            XCTAssertNil(p.receiverSpeedAccuracy)
+            if second > 0 {
+                XCTAssertEqual(p.source, .position)
+                XCTAssertEqual(try XCTUnwrap(p.speed), 20, accuracy: 0.02)
+            } else {
+                XCTAssertNil(p.speed)
+            }
+            d.append(p)
+        }
+        XCTAssertEqual(d.distance, 100, accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(e.displaySpeed), 20, accuracy: 0.02)
+    }
 }
 

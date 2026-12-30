@@ -24,7 +24,11 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         let manager = CLLocationManager()
         manager.delegate = self
         manager.activityType = .automotiveNavigation
-        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        // Measure the best available position rather than asking Core Location
+        // for navigation-specific sensor fusion/map correction. A logbook must
+        // reflect the actual travelled path, not a snapped navigation route.
+        // The acceptance thresholds below are independent of desiredAccuracy.
+        manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
         manager.pausesLocationUpdatesAutomatically = false
         return manager
@@ -259,7 +263,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         location.showsBackgroundLocationIndicator = true
         location.startUpdatingLocation()
         #if DEBUG
-        if logReceiverQuality { receiverLog.notice("Started Core Location. Authorization \(self.location.authorizationStatus.rawValue), reduced precision \(self.reducedAccuracy).") }
+        if logReceiverQuality { receiverLog.notice("Started Core Location. Authorization \(self.location.authorizationStatus.rawValue), reduced precision \(self.reducedAccuracy), desired accuracy \(self.location.desiredAccuracy).") }
         #endif
         if motion.isDeviceMotionAvailable {
             motion.deviceMotionUpdateInterval = 0.2
