@@ -1,0 +1,252 @@
+import SwiftUI
+import CoreLocation
+import CoreMotion
+
+@MainActor
+final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published private(set) var current: Drive?
+    @Published private(set) var history: [Drive] = []
+    @Published private(set) var garage: [Vehicle] = []
+    @Published private(set) var route: [TrackPoint] = []
+    @Published private(set) var indicatedSpeed: Double?
+    @Published var prefs: Preferences { didSet { storePreferences() } }
+    @Published var message: String?
+    @Published var denied = false
+    @Published var waiting = false
+    @Published private(set) var recovered = false
+    @Published private(set) var storeReady = false
+    private let defaults: UserDefaults
+    private var book: Logbook?
+    private lazy var location: CLLocationManager = {
+        let manager = CLLocationManager()
+        manager.delegate = self
+        manager.activityType = .automotiveNavigation
+        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        manager.distanceFilter = kCLDistanceFilterNone
+        manager.pausesLocationUpdatesAutomatically = false
+        return manager
+    }()
+    private let motion = CMMotionManager()
+    private var engine = TelemetryEngine()
+    private var acceptingSince = Date.distantFuture
+    private var pendingStart = false
+    private var timer: Timer?
+    let laboratory: Bool
+    #if DEBUG
+    private var replayIndex = 0
+    #endif
+
+    init(folder: URL? = nil, defaults: UserDefaults = .standard, laboratory: Bool = false) {
+        self.defaults = defaults
+        self.laboratory = laboratory
+        prefs = defaults.data(forKey: "cockpit.v1").flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
+        super.init()
+        do {
+            var directory = try folder ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("Veloq", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+            let store = try Logbook(url: directory.appendingPathComponent("drives.sqlite"))
+            book = store
+            history = try store.drives(active: false)
+            garage = try store.vehicles()
+            if var session = try store.drives(active: true).first {
+                session.state = .paused
+                try store.save(session)
+                route = try store.points(for: session.id)
+                current = session
+                recovered = true
+            }
+            storeReady = true
+        } catch { message = error.localizedDescription }
+    }
+
+    var vehicle: Vehicle? { garage.first { $0.id == prefs.activeVehicle } }
+    func points(_ id: UUID) -> [TrackPoint] {
+        do { return try book?.points(for: id) ?? [] }
+        catch { message = error.localizedDescription; return [] }
+    }
+    private func storePreferences() {
+        if let data = try? JSONEncoder().encode(prefs) { defaults.set(data, forKey: "cockpit.v1") }
+    }
+    @discardableResult
+    func saveVehicle(_ vehicle: Vehicle) -> Bool {
+        guard let book else { return false }
+        do {
+            try book.save(vehicle)
+            garage = try book.vehicles()
+            if prefs.activeVehicle == nil { prefs.activeVehicle = vehicle.id }
+            return true
+        } catch { message = error.localizedDescription; return false }
+    }
+    func removeVehicle(_ id: UUID) {
+        do {
+            try book?.deleteVehicle(id)
+            garage.removeAll { $0.id == id }
+            if prefs.activeVehicle == id { prefs.activeVehicle = garage.first?.id }
+        } catch { message = error.localizedDescription }
+    }
+    func edit(_ drive: Drive) {
+        do { try book?.save(drive); history = try book?.drives(active: false) ?? [] }
+        catch { message = error.localizedDescription }
+    }
+    func remove(_ drive: Drive) {
+        do { try book?.deleteDrive(drive.id); history.removeAll { $0.id == drive.id } }
+        catch { message = error.localizedDescription }
+    }
+
+    func startOrResume() {
+        guard storeReady, current?.state != .recording else { return }
+        #if DEBUG
+        if laboratory { begin(); return }
+        #endif
+        switch location.authorizationStatus {
+        case .notDetermined:
+            pendingStart = true
+            waiting = true
+            location.requestWhenInUseAuthorization()
+        case .authorizedAlways, .authorizedWhenInUse: begin()
+        default: denied = true
+        }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            if pendingStart { pendingStart = false; waiting = false; begin() }
+        case .denied, .restricted:
+            let wasRequested = pendingStart || current?.state == .recording
+            pendingStart = false
+            waiting = false
+            if current?.state == .recording { pause() }
+            if wasRequested { denied = true }
+        default: break
+        }
+    }
+    private func begin() {
+        let now = Date()
+        var session = current ?? Drive(vehicleID: vehicle?.id, vehicleName: vehicle?.name ?? "", started: now, checkpoint: now)
+        if current != nil { session.segment += 1 }
+        session.state = .recording
+        session.checkpoint = now
+        session.elevationAnchor = nil
+        do { try book?.save(session) } catch { message = error.localizedDescription; return }
+        acceptingSince = now
+        engine = TelemetryEngine(segment: session.segment)
+        indicatedSpeed = nil
+        current = session
+        recovered = false
+        #if DEBUG
+        if laboratory {
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.replayStep() }
+            }
+            return
+        }
+        #endif
+        location.allowsBackgroundLocationUpdates = true
+        location.showsBackgroundLocationIndicator = true
+        location.startUpdatingLocation()
+        if motion.isDeviceMotionAvailable {
+            motion.deviceMotionUpdateInterval = 0.2
+            motion.startDeviceMotionUpdates()
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkpoint() }
+        }
+    }
+    func checkpoint() {
+        guard var d = current, d.state == .recording else { return }
+        d.tick(Date())
+        do { try book?.save(d); current = d } catch { failRecording(error) }
+    }
+    func pause() {
+        guard var d = current, d.state == .recording else { return }
+        d.tick(Date())
+        d.state = .paused
+        stopSensors()
+        current = d
+        do { try book?.save(d) } catch { message = error.localizedDescription }
+    }
+    func end() {
+        guard var d = current else { return }
+        let now = Date()
+        d.tick(now)
+        d.ended = now
+        d.state = .finished
+        do {
+            try book?.save(d)
+            stopSensors()
+            current = nil
+            route = []
+            recovered = false
+            history.insert(d, at: 0)
+        } catch { failRecording(error) }
+    }
+    private func stopSensors() {
+        timer?.invalidate()
+        timer = nil
+        if !laboratory {
+            location.stopUpdatingLocation()
+            location.allowsBackgroundLocationUpdates = false
+            motion.stopDeviceMotionUpdates()
+        }
+        indicatedSpeed = nil
+    }
+    private func failRecording(_ error: Error) {
+        stopSensors()
+        current?.state = .paused
+        message = "Recording paused. " + error.localizedDescription
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        if (error as? CLError)?.code == .locationUnknown { return }
+        if (error as? CLError)?.code == .denied { pause(); denied = true; return }
+        message = error.localizedDescription
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let now = Date()
+        var check: MotionCheck?
+        if let m = motion.deviceMotion {
+            let a = m.userAcceleration, r = m.rotationRate
+            check = MotionCheck(time: now.addingTimeInterval(m.timestamp - ProcessInfo.processInfo.systemUptime),
+                                accelerationG: hypot(hypot(a.x, a.y), a.z), rotationRate: hypot(hypot(r.x, r.y), r.z))
+        }
+        for l in locations {
+            accept(Fix(time: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude,
+                       horizontalAccuracy: l.horizontalAccuracy, speed: l.speed, speedAccuracy: l.speedAccuracy,
+                       altitude: l.altitude, verticalAccuracy: l.verticalAccuracy, course: l.course, courseAccuracy: l.courseAccuracy),
+                   now: now, motion: check)
+        }
+    }
+    private func accept(_ fix: Fix, now: Date, motion: MotionCheck? = nil) {
+        guard var d = current, d.state == .recording, fix.time >= acceptingSince,
+              let p = engine.ingest(fix, now: now, motion: motion) else { return }
+        d.append(p)
+        do {
+            try book?.save(d, point: p)
+            route.append(p)
+            current = d
+            indicatedSpeed = engine.displaySpeed
+        } catch { failRecording(error) }
+    }
+    func fresh(_ date: Date) -> TrackPoint? {
+        guard current?.state == .recording, let p = route.last, p.time >= acceptingSince,
+              date.timeIntervalSince(p.time) <= TelemetryEngine.signalTimeout else { return nil }
+        return p
+    }
+    #if DEBUG
+    private func replayStep() {
+        replayIndex += 1
+        let phase = replayIndex % 60
+        let now = Date()
+        if (30..<40).contains(phase) { checkpoint(); return }
+        let travel = Double(replayIndex / 60 * 50 + max(0, phase - 10))
+        let fix = Fix(time: now, latitude: 37.32, longitude: -122.03 + travel * 0.00014,
+                      horizontalAccuracy: phase == 25 ? 100 : 3, speed: phase <= 10 ? 0 : 12.4,
+                      speedAccuracy: 0.3, altitude: 20 + travel * 0.2, verticalAccuracy: 2, course: 90, courseAccuracy: 3)
+        accept(fix, now: now)
+    }
+    #endif
+}
+
