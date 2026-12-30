@@ -1,0 +1,19 @@
+# Xcode and SwiftPM
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+build/
+# Local signing and configuration
+*.p12
+*.mobileprovision
+.env
+.env.*
+# Developer exports, device recordings and local QA
+/local/
+*.sqlite*
+.DS_Store
+Thumbs.db
+
