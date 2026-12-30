@@ -240,7 +240,9 @@ private struct SocialAuthForm: View {
     @EnvironmentObject private var s: SocialStore
     @Environment(\.dismiss) private var dismiss
     @State private var registering = false
-    @State private var handle = "", name = "", password = ""
+    @State private var handle = ""
+    @State private var name = ""
+    @State private var password = ""
     var body: some View {
         NavigationStack { Form {
             Picker("Account", selection:$registering) { Text("Sign in").tag(false); Text("Create account").tag(true) }.pickerStyle(.segmented)
@@ -269,8 +271,10 @@ struct SocialSheetError: ViewModifier {
 private struct SocialAccountForm: View {
     @EnvironmentObject private var s: SocialStore
     @Environment(\.dismiss) private var dismiss
-    @State private var name = "", password = ""
-    @State private var deleting = false, confirm = false
+    @State private var name = ""
+    @State private var password = ""
+    @State private var deleting = false
+    @State private var confirm = false
     @State private var exportDoc: SocialExportDocument?
     @State private var exporting = false
     var body: some View {
