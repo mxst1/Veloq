@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreLocation
 import CoreMotion
+import OSLog
 
 @MainActor
 final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
@@ -35,6 +36,8 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     let laboratory: Bool
     #if DEBUG
     private var replayIndex = 0
+    private let receiverLog = Logger(subsystem: "app.veloq.logbook", category: "Receiver QA")
+    private let logReceiverQuality = ProcessInfo.processInfo.arguments.contains("-ui-receiver-log")
     var recordedReplay: RecordedReplay?
     #endif
 
@@ -154,6 +157,9 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         reducedAccuracy = location.accuracyAuthorization == .reducedAccuracy
         location.showsBackgroundLocationIndicator = true
         location.startUpdatingLocation()
+        #if DEBUG
+        if logReceiverQuality { receiverLog.notice("Started Core Location. Authorization \(self.location.authorizationStatus.rawValue), reduced precision \(self.reducedAccuracy).") }
+        #endif
         if motion.isDeviceMotionAvailable {
             motion.deviceMotionUpdateInterval = 0.2
             motion.startDeviceMotionUpdates()
@@ -206,6 +212,9 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         message = "Recording paused. " + error.localizedDescription
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        #if DEBUG
+        if logReceiverQuality { receiverLog.notice("Location error code \((error as NSError).code)") }
+        #endif
         if (error as? CLError)?.code == .locationUnknown { return }
         if (error as? CLError)?.code == .denied { pause(); denied = true; return }
         message = error.localizedDescription
@@ -219,6 +228,9 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
                                 accelerationG: hypot(hypot(a.x, a.y), a.z), rotationRate: hypot(hypot(r.x, r.y), r.z))
         }
         for l in locations {
+            #if DEBUG
+            if logReceiverQuality { receiverLog.notice("Receiver fix age \(now.timeIntervalSince(l.timestamp)) s, accuracy \(l.horizontalAccuracy) m, speed \(l.speed) m/s, seconds after start \(l.timestamp.timeIntervalSince(self.acceptingSince)).") }
+            #endif
             accept(Fix(time: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude,
                        horizontalAccuracy: l.horizontalAccuracy, speed: l.speed, speedAccuracy: l.speedAccuracy,
                        altitude: l.altitude, verticalAccuracy: l.verticalAccuracy, course: l.course, courseAccuracy: l.courseAccuracy),

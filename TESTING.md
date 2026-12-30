@@ -2,9 +2,11 @@
 
 ## Automated checks
 
-The Swift package exercises route distance against a known equatorial trace, irregular sample times, parked drift, implausible jumps, invalid accuracy, stale timestamps, velocity fallback, GPS loss, heading and motion confidence, pause accounting, unit conversion and participation XP. Database checks reopen a live session, enforce a single active drive, migrate a schema, reject a newer schema, and verify cascading deletion.
+The Swift package includes a two-hour trace at 20 m/s. Its expected totals are 144 km and 7,200 moving seconds. Shorter fixtures cover irregular sample times, parked drift, implausible jumps, invalid accuracy, stale timestamps, velocity fallback, GPS loss, motion confidence, pause accounting, unit conversion and participation XP.
 
-The iPhone scheme exercises the production interface with a Debug-only isolated data store. The simulator workflow builds Release separately so debug fixtures cannot satisfy a release dependency. Screenshots are saved as XCTest attachments.
+Database tests reopen a live session, migrate an existing drive, reject a newer schema and verify cascading deletion. One test forces the point insert to fail after the summary update. Reading the record must show the original distance and point count.
+
+The iPhone scheme exercises the production interface with a Debug-only isolated data store. One flow delivers timestamped positions through the simulator's Core Location service. A second uses the replay lab to record, pause, resume, save and inspect a drive. The suite also restarts an interrupted drive, denies location permission, changes themes and inspects the garage. The workflow builds Release separately and saves screenshots as XCTest attachments.
 
 ## Device acceptance
 

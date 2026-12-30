@@ -110,7 +110,9 @@ struct DriveDetail: View {
                         Button("Export GPX") { document = RouteDocument(text: RouteExport.gpx(points), ext: "gpx"); exporting = true }
                         Button("Export CSV") { document = RouteDocument(text: RouteExport.csv(points), ext: "csv"); exporting = true }
                         Button("Delete drive", role: .destructive) { deleting = true }
-                    } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Drive actions") } }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Drive actions").accessibilityIdentifier("drive-actions") }
                     .fileExporter(isPresented: $exporting, document: document, contentType: document.type, defaultFilename: "Veloq-" + String(id.uuidString.prefix(8)) + "." + document.ext) {
                         if case .failure(let error) = $0 { app.message = error.localizedDescription }
                     }

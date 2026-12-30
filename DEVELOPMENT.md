@@ -8,7 +8,15 @@ Use a Mac with Xcode 16 or later and an installed iPhone simulator runtime. The 
 
 ## Tests
 
-Run `swift test` at the repository root on macOS. Command-U in Xcode runs the iPhone suite. The Core Location integration test supplies timestamped simulator coordinates after recording begins. `bash scripts/ios-check.sh` chooses an installed compact iPhone, builds Release, runs the Debug UI suite and exports screenshots. Pass `large` to run on a larger iPhone. CI publishes screenshots and the test summary under the Actions run.
+Run `swift test` at the repository root on macOS. For the full iPhone suite, run `bash scripts/ios-check.sh`. It chooses an installed compact iPhone, builds Release, starts a 20 m/s CoreSimulator route, runs the Debug UI suite, exports screenshots and clears the route. Pass `large` for a larger iPhone. CI publishes screenshots and the test summary under the Actions run.
+
+When running the Core Location test from Xcode, boot the chosen simulator, start the same route, then press Command-U. The expected speed is 72 km/h.
+
+```sh
+xcrun simctl location booted start --speed=20 --interval=1 37.3317,-122.0307 37.3317,-121.6500
+```
+
+After interactive testing, clear the simulator route with `xcrun simctl location booted clear`.
 
 For a hands-on rehearsal, open Settings in a Debug build and choose **Open isolated replay lab**. Its synthetic route includes a stationary start, movement, a low-quality fix and a signal gap. Choose **Replay a saved route** to reprocess a local drive's accepted coordinates instead. The replay supplies representative sensor uncertainties because the full raw receiver stream isn't archived. Long interruptions are shortened to nine seconds so you can watch the signal expire and recover.
 

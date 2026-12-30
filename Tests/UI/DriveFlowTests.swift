@@ -1,7 +1,10 @@
 import XCTest
-import CoreLocation
 
 final class DriveFlowTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
     func shot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
@@ -31,7 +34,9 @@ final class DriveFlowTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.navigationBars["Drive record"].waitForExistence(timeout: 8))
         shot("04-history-detail")
-        app.buttons["Drive actions"].tap()
+        let driveActions = app.buttons["drive-actions"]
+        XCTAssertTrue(driveActions.waitForExistence(timeout: 8))
+        driveActions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["Edit title and notes"].tap()
         XCTAssertTrue(app.textFields["Title"].waitForExistence(timeout: 8))
         app.textFields["Title"].tap()
@@ -120,11 +125,10 @@ final class DriveFlowTests: XCTestCase {
     }
 
     func testCoreLocationFixReachesHistory() throws {
-        // Deliver fresh samples through the OS after the recording boundary.
+        // ios-check.sh drives the operating system's receiver along a 20 m/s route.
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .location)
-        defer { XCUIDevice.shared.location = nil }
-        app.launchArguments = ["-ui-isolated"]
+        app.launchArguments = ["-ui-isolated", "-ui-receiver-log"]
         app.launch()
         app.buttons["Open dashboard"].tap()
         app.buttons["Start drive"].tap()
@@ -133,18 +137,10 @@ final class DriveFlowTests: XCTestCase {
         XCTAssertTrue(allow.waitForExistence(timeout: 12))
         allow.tap()
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 12))
-        func sendFix(longitude: Double) {
-            let fix = CLLocation(coordinate: .init(latitude: 37.3317, longitude: longitude),
-                                 altitude: 30, horizontalAccuracy: 3, verticalAccuracy: 4,
-                                 course: 90, courseAccuracy: 5, speed: 8, speedAccuracy: 0.5, timestamp: Date())
-            XCUIDevice.shared.location = XCUILocation(location: fix)
-        }
-        sendFix(longitude: -122.0307)
-        XCTAssertTrue(app.descendants(matching: .any)["gps-fix"].waitForExistence(timeout: 12))
-        Thread.sleep(forTimeInterval: 3)
-        sendFix(longitude: -122.03036)
-        let distance = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Distance' AND value BEGINSWITH '0.03'")).firstMatch
-        XCTAssertTrue(distance.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.descendants(matching: .any)["gps-fix"].waitForExistence(timeout: 25), "Expected a fresh, usable Core Location fix.")
+        let speed = app.descendants(matching: .any)["speed-instrument"]
+        let cruising = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value MATCHES '7[0-4] km/h'"), object: speed)
+        XCTAssertEqual(XCTWaiter.wait(for: [cruising], timeout: 18), .completed, "Expected 72 km/h on the 20 m/s route.")
         app.buttons["End drive"].tap()
         app.buttons["Save and end drive"].tap()
         app.tabBars.buttons["History"].tap()
