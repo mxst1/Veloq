@@ -9,7 +9,8 @@ spec.loader.exec_module(helper)
 
 def fixture(version, name, udid="phone", available=True):
     return {"com.apple.CoreSimulator.SimRuntime.iOS-" + version:
-            [{"name": name, "udid": udid, "isAvailable": available}]}
+            [{"name": name, "udid": udid, "isAvailable": available,
+              "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType." + name.replace(" ", "-")}]}
 
 
 class TestSimulatorSelector(unittest.TestCase):
@@ -31,6 +32,21 @@ class TestSimulatorSelector(unittest.TestCase):
     def test_non_ios_ignored(self):
         with self.assertRaises(ValueError):
             helper.choose({"com.apple.CoreSimulator.SimRuntime.watchOS-26-0": []}, "large", "26.0")
+
+    def test_disposable_configuration(self):
+        devices = fixture("26-0", "iPhone 17 Pro Max") | fixture("25-0", "iPhone SE")
+        self.assertEqual(helper.choose(devices, "large", "26.0", configuration=True),
+                         ("com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max",
+                          "com.apple.CoreSimulator.SimRuntime.iOS-26-0"))
+        self.assertEqual(helper.choose(devices, "compact", "26.0", configuration=True),
+                         ("com.apple.CoreSimulator.SimDeviceType.iPhone-SE",
+                          "com.apple.CoreSimulator.SimRuntime.iOS-25-0"))
+
+    def test_missing_device_type_rejected_for_disposable(self):
+        devices = fixture("26-0", "iPhone 17")
+        del next(iter(devices.values()))[0]["deviceTypeIdentifier"]
+        with self.assertRaises(ValueError):
+            helper.choose(devices, "compact", "26.0", configuration=True)
 
 
 if __name__ == "__main__":

@@ -145,6 +145,8 @@ struct HomeView: View {
                         VStack(alignment: .leading) { Text("Driver record").font(.headline); Text("Level " + String(stats.level) + " · " + String(stats.xp) + " XP").font(.caption).foregroundStyle(p.muted) }
                         Spacer(); Image(systemName: "chevron.right")
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("driver-record")
             }.padding(.horizontal, 18).padding(.bottom, 24)
         }.background(p.paper).toolbar(.hidden, for: .navigationBar).sheet(isPresented: $settings) { SettingsView() }

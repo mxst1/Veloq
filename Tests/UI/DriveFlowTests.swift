@@ -1,5 +1,4 @@
 import XCTest
-import CoreLocation
 
 final class DriveFlowTests: XCTestCase {
     override func setUp() {
@@ -116,6 +115,7 @@ final class DriveFlowTests: XCTestCase {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .location)
         app.launchArguments = ["-ui-isolated"]
+        app.launchEnvironment["VELOQ_TEST_ID"] = UUID().uuidString
         app.launch()
         app.buttons["Open dashboard"].tap()
         app.buttons["Start drive"].tap()
@@ -123,18 +123,37 @@ final class DriveFlowTests: XCTestCase {
         let deny = system.alerts.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Allow' AND label BEGINSWITH[c] 'Don'")).firstMatch
         XCTAssertTrue(deny.waitForExistence(timeout: 12))
         deny.tap()
-        XCTAssertTrue(app.alerts["Location access needed"].waitForExistence(timeout: 8))
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.buttons["Start recording"].exists)
+        let deniedAlert = app.alerts["Location access needed"]
+        XCTAssertTrue(deniedAlert.waitForExistence(timeout: 8))
+        deniedAlert.buttons["Cancel"].tap()
+        let standby = app.buttons["Start recording"]
+        XCTAssertTrue(standby.waitForExistence(timeout: 8))
+        XCTAssertTrue(standby.isEnabled)
         XCTAssertFalse(app.buttons["Pause"].exists)
+        XCTAssertFalse(app.buttons["End drive"].exists)
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["No drives yet"].waitForExistence(timeout: 8))
+        // No latent drive may survive a denied authorization or appear on relaunch.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Start drive"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Return to drive"].exists)
+        app.buttons["Start drive"].tap()
+        XCTAssertTrue(deniedAlert.waitForExistence(timeout: 8), "Location must still be denied after relaunch.")
+        deniedAlert.buttons["Cancel"].tap()
+        app.tabBars.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["No drives yet"].waitForExistence(timeout: 8))
     }
 
     @MainActor
-    func testCoreLocationFixReachesHistory() async throws {
-        // Inject through XCTest's system-level location proxy after the user
-        // starts. A route started before xcodebuild can yield only a cached fix.
+    func testCoreLocationFixReachesHistory() throws {
+        // The Mac runner watches a flag in *this test runner's* temporary
+        // container, then starts an actual CoreSimulator location route. Do
+        // not set XCUIDevice.location: it may reset the host route and has
+        // failed to deliver CLLocation callbacks on our CI runtime.
         let app = XCUIApplication()
-        defer { XCUIDevice.shared.location = nil }
+        let ready = FileManager.default.temporaryDirectory.appendingPathComponent("veloq-receiver-ready")
+        defer { try? FileManager.default.removeItem(at: ready) }
         app.resetAuthorizationStatus(for: .location)
         app.launchArguments = ["-ui-isolated", "-ui-receiver-log"]
         app.launch()
@@ -142,31 +161,38 @@ final class DriveFlowTests: XCTestCase {
         app.buttons["Start drive"].tap()
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = system.alerts.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'While Using'")).firstMatch
-        XCTAssertTrue(allow.waitForExistence(timeout: 12))
-        allow.tap()
-        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 12))
-        let latitude = 37.3317, longitude = -122.0307, speedMPS = 20.0
-        let metersPerLongitudeDegree = 111_195.0 * cos(latitude * .pi / 180)
-        let began = ProcessInfo.processInfo.systemUptime
-        for _ in 0..<8 {
-            let distance = (ProcessInfo.processInfo.systemUptime - began) * speedMPS
-            let fix = CLLocation(coordinate: .init(latitude: latitude, longitude: longitude + distance / metersPerLongitudeDegree),
-                                 altitude: 50, horizontalAccuracy: 4, verticalAccuracy: 5,
-                                 course: 90, courseAccuracy: 1, speed: speedMPS, speedAccuracy: 0.4,
-                                 timestamp: .now)
-            XCUIDevice.shared.location = XCUILocation(location: fix)
-            try await Task.sleep(for: .seconds(1))
+        guard allow.waitForExistence(timeout: 12) else {
+            XCTFail("Expected the real Core Location permission prompt."); return
         }
-        XCTAssertTrue(app.descendants(matching: .any)["gps-fix"].waitForExistence(timeout: 25), "Expected a fresh, usable Core Location fix.")
+        allow.tap()
+        guard app.buttons["Pause"].waitForExistence(timeout: 12) else {
+            XCTFail("Recording should have started after permission."); return
+        }
+        try Data().write(to: ready, options: .atomic)
+        guard app.descendants(matching: .any)["gps-fix"].waitForExistence(timeout: 45) else {
+            shot("receiver-no-fresh-fix")
+            XCTFail("Expected a fresh Core Location fix. Run through scripts/ios-check.sh for host route simulation."); return
+        }
         let speed = app.descendants(matching: .any)["speed-instrument"]
         let cruising = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value MATCHES '7[0-4] km/h'"), object: speed)
-        await fulfillment(of: [cruising], timeout: 8)
+        guard XCTWaiter.wait(for: [cruising], timeout: 18) == .completed else {
+            shot("receiver-speed-unavailable")
+            XCTFail("Expected 72 km/h on the 20 m/s CoreSimulator route."); return
+        }
+        shot("receiver-live-speed")
         app.buttons["End drive"].tap()
         app.buttons["Save and end drive"].tap()
         app.tabBars.buttons["History"].tap()
-        app.cells.firstMatch.tap()
+        let row = app.cells.firstMatch
+        guard row.waitForExistence(timeout: 8) else {
+            XCTFail("Expected a saved native receiver drive."); return
+        }
+        row.tap()
         let timeline = app.sliders["Selected sample"]
-        XCTAssertTrue(timeline.waitForExistence(timeout: 8))
+        guard timeline.waitForExistence(timeout: 8) else {
+            XCTFail("Expected a native receiver route in history."); return
+        }
         XCTAssertTrue(timeline.isEnabled)
+        shot("receiver-history-route")
     }
 }

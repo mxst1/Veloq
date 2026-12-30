@@ -7,17 +7,36 @@ if [[ "${1:-compact}" == compact ]]; then
     python3 -m unittest discover -s scripts -p 'test_*.py'
 fi
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
-device="$(xcrun simctl list devices available -j | python3 scripts/choose-simulator.py "${1:-compact}" "$sdk")"
+configuration="$(xcrun simctl list devices available -j | python3 scripts/choose-simulator.py "${1:-compact}" "$sdk" --configuration)"
+read -r device_type runtime <<< "$configuration"
+# Always create our own device: never change a developer's existing simulator
+# location/permissions, even if their simulator happens to be running.
+device="$(xcrun simctl create "Veloq QA ${1:-compact} $(date +%s)" "$device_type" "$runtime")"
+if [[ ! "$device" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
+    echo "Expected UUID for the newly created QA simulator; got $device" >&2
+    exit 1
+fi
+cleanup() {
+    local code=$?
+    trap - EXIT
+    xcrun simctl shutdown "$device" || true
+    if ! xcrun simctl delete "$device"; then
+        echo "Could not delete disposable Veloq QA simulator $device" >&2
+        if [[ "$code" == 0 ]]; then code=1; fi
+    fi
+    exit "$code"
+}
+trap cleanup EXIT
 destination="id=$device,arch=$(uname -m)"
 xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -configuration Release -destination "$destination" build CODE_SIGNING_ALLOWED=NO
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl bootstatus "$device" -b
-# DriveFlowTests feeds Core Location via XCUIDevice *after* permission and
-# Start. Do not overwrite the developer's unrelated simctl route settings.
+# The host observes an explicit readiness flag from the UI test runner before
+# starting simctl's operating-system location route, after permission + Start.
 mkdir -p build
 result="build/DriveFlow-$(date +%s).xcresult"
 status=0
-xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -destination "$destination" -parallel-testing-enabled NO -resultBundlePath "$result" test CODE_SIGNING_ALLOWED=NO COPY_PHASE_STRIP=NO || status=$?
+python3 scripts/receiver-simulation.py "$device" -- xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -destination "$destination" -parallel-testing-enabled NO -resultBundlePath "$result" test CODE_SIGNING_ALLOWED=NO COPY_PHASE_STRIP=NO || status=$?
 if [[ -d "$result" ]]; then
     xcrun xcresulttool export attachments --path "$result" --output-path build/screens
     xcrun xcresulttool get test-results summary --path "$result" > build/summary.json

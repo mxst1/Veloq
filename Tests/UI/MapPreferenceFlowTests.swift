@@ -18,6 +18,12 @@ final class MapPreferenceFlowTests: XCTestCase {
             let button = app.buttons["Settings"]
             XCTAssertTrue(button.waitForExistence(timeout: 8))
             button.tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+        }
+        func expectValue(_ element: XCUIElement, _ expected: String, file: StaticString = #filePath, line: UInt = #line) {
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed,
+                           "\(element.identifier) should read \(expected)", file: file, line: line)
         }
 
         let zoom = app.buttons["map-follow-distance"]
@@ -27,16 +33,24 @@ final class MapPreferenceFlowTests: XCTestCase {
         zoom.tap()
         app.buttons["Wide"].tap()
         reveal(bold)
-        XCTAssertEqual(bold.value as? String, "0")
-        bold.tap()
-        XCTAssertEqual(bold.value as? String, "1")
+        expectValue(zoom, "Wide")
+        expectValue(bold, "0")
+        // On iOS a Form's accessibility switch spans the whole row, but UIKit
+        // toggles only the trailing UISwitch. Tap the actual control, not the
+        // inert blank space in the middle of the row.
+        bold.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        expectValue(bold, "1")
         app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
+        // Exercise the normal app lifecycle before restarting, rather than
+        // killing it while a preference mutation/presentation is in flight.
+        XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
         openSettings()
         reveal(bold)
-        XCTAssertEqual(bold.value as? String, "1")
-        XCTAssertTrue((zoom.value as? String ?? zoom.label).contains("Wide"))
+        expectValue(bold, "1")
+        expectValue(zoom, "Wide")
 
         let reset = app.buttons["Reset dashboard settings"]
         reveal(reset)
@@ -45,7 +59,7 @@ final class MapPreferenceFlowTests: XCTestCase {
         app.buttons["Done"].tap()
         openSettings()
         reveal(bold)
-        XCTAssertEqual(bold.value as? String, "0")
-        XCTAssertTrue((zoom.value as? String ?? zoom.label).contains("Standard"))
+        expectValue(bold, "0")
+        expectValue(zoom, "Standard")
     }
 }

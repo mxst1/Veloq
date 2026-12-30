@@ -16,7 +16,15 @@ bash scripts/ios-check.sh compact
 bash scripts/ios-check.sh large
 ```
 
-Both lanes compile Release, run the Debug UI suite and export screenshots and a summary to `build/`. The compact lane also compiles the optional CarPlay source and tests simulator selection. In Xcode, select the test iPhone and press Command-U. The Core Location test waits until recording starts, feeds the simulated receiver measured 20 m/s fixes, then clears the override. Do not start a separate route. [How simulated location works](https://developer.apple.com/documentation/xcode/simulating-location-in-tests).
+Both lanes compile Release, run the Debug UI suite on a disposable simulator, and export screenshots and a summary to `build/`. The compact lane also compiles the optional CarPlay source and tests simulator selection. The host runner starts a real CoreSimulator 20 m/s route only once the receiver test grants permission and begins recording; the application's normal Core Location delegate processes it and the test checks 72 km/h plus a saved route. No application-side sensor injection is used. The script owns and removes its temporary simulator; it does not change your everyday simulator's location.
+
+For the full suite, prefer the script. In Xcode, testing the isolated replay, denial, settings or social flows manually does not require a simulated route. If you run **only** `testCoreLocationFixReachesHistory` standalone, select a dedicated booted test simulator; after allowing location and seeing the recording state, run the following on your Mac using its exact device UUID, not a production simulator:
+
+```sh
+xcrun simctl location "$DEVICE_UUID" start --speed=20 --interval=1 37.3317,-122.0307 37.3317,-121.6500
+```
+
+After the test, clear the dedicated simulator's override with `xcrun simctl location "$DEVICE_UUID" clear`. A route started before XCTest launches may supply only a stale fix; native test failure must not be mistaken for a successful location measurement. [Apple's testing guidance](https://developer.apple.com/documentation/xcode/simulating-location-in-tests).
 
 ## If you're developing on Windows
 
