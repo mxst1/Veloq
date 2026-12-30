@@ -16,3 +16,11 @@ Location sharing starts with a separate, explicit choice. The party screen alway
 
 Public-road group drives share position and destination. Timing belongs to authorized closed-course sessions with server-side eligibility controls. CarPlay, external receivers, subscriptions and production backend choices require separate evaluation.
 
+
+## Current development checkpoint (Dec 30, 2026)
+
+- Stage 1: Existing native logbook and garage retained. Simulator acceptance is not a substitute for actual receiver testing.
+- Stage 2: Private development handle/password accounts, account export/deletion and a manually selected summary vault; no automatic backup, saved-route synchronization, Apple/email verification or recovery. Production account provisioning remains open.
+- Stage 3: Private two-hour parties, join-code preview and manual join, friend requests, opt-in foreground live pins and revocation/expiry. Do not enable on a public endpoint; a two-phone test is still needed.
+- Stage 4: Foreground one-trip motion trigger; pre-declared, private post-drive authorized-course timing ranges. Background automatic initial recording and certified timing remain open. No public-road racing.
+- Stage 5: Optional compile-gated CarPlay logbook prototype; requires Apple-approved category/entitlement and native testing. Android, production service, App Store signing/distribution and physical-device validation remain open.

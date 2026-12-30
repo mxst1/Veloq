@@ -12,12 +12,16 @@ struct VeloqApp: App {
             return
         }
         #endif
+        #if VELOQ_CARPLAY
+        _recorder = StateObject(wrappedValue: CarPlayLogbook.recorder)
+        #else
         _recorder = StateObject(wrappedValue: Recorder())
+        #endif
     }
     var body: some Scene { WindowGroup { Root().environmentObject(recorder) } }
 }
 
-enum SectionTab: Hashable { case home, drive, history, garage }
+enum SectionTab: Hashable { case home, drive, history, garage, social }
 
 struct Root: View {
     @EnvironmentObject var app: Recorder
@@ -26,6 +30,7 @@ struct Root: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.openURL) var openURL
     @State private var tab = SectionTab.home
+    @StateObject private var social = SocialStore()
     var body: some View {
         let prefs = app.prefs
         let p = Palette(theme: prefs.theme, tint: prefs.tint, light: prefs.theme == .pure && scheme == .light)
@@ -40,12 +45,15 @@ struct Root: View {
                 NavigationStack { Cockpit() }.tabItem { Label("Drive", systemImage: "steeringwheel") }.tag(SectionTab.drive)
                 NavigationStack { HistoryView() }.tabItem { Label("History", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }.tag(SectionTab.history)
                 NavigationStack { GarageView() }.tabItem { Label("Garage", systemImage: "car.2") }.tag(SectionTab.garage)
+                NavigationStack { SocialHub() }.tabItem { Label("Social", systemImage: "person.2") }.tag(SectionTab.social)
             }
-        }.environment(\.palette, p).foregroundStyle(p.ink).tint(p.light ? p.ink : p.accent)
+        }.environment(\.palette, p).environmentObject(social).modifier(SocialSessionBridge(recorder: app, social: social)).foregroundStyle(p.ink).tint(p.light ? p.ink : p.accent)
             .preferredColorScheme(prefs.theme == .pure ? nil : .dark)
             .sensoryFeedback(.selection, trigger: tab) { _,_ in prefs.haptics }
             .transaction { if reduceMotion || !prefs.animations { $0.animation = nil } }
             .onAppear { if app.current != nil { tab = .drive } }
+            .onChange(of: app.current?.id) { old, new in if old == nil && new != nil { tab = .drive } }
+            .onOpenURL { url in if let code = SocialInvite.code(from: url) { tab = .social; social.receiveInvite(code) } }
             .onChange(of: phase) { _, new in if new == .background { app.checkpoint() } }
             .fullScreenCover(isPresented: Binding(get: { !app.prefs.onboarded }, set: { _ in })) { Welcome().environment(\.palette, p) }
             .alert("Location access needed", isPresented: $app.denied) {
@@ -169,7 +177,7 @@ struct PersonalStats: View {
                 badge("Three days on record", "calendar", s.days.count >= 3)
                 badge("100 km recorded", "road.lanes", s.distance >= 100_000)
             }
-        }.navigationTitle("Driver record")
+        }.navigationTitle("Driver record").toolbar(.visible, for: .navigationBar)
     }
     func badge(_ name: String, _ icon: String, _ earned: Bool) -> some View {
         HStack { Label(name, systemImage: icon); Spacer(); Image(systemName: earned ? "checkmark.seal.fill" : "lock").accessibilityLabel(earned ? "Earned" : "Locked") }

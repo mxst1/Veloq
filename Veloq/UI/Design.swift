@@ -16,6 +16,9 @@ struct Preferences: Codable {
     var dial = DialStyle.arc
     var widgets: [Instrument] = [.distance, .elapsed, .mean, .altitude]
     var map = MapLook.standard
+    // Optional so existing cockpit.v1 records decode without resetting the dashboard.
+    var mapDistance: MapFollowDistance?
+    var boldRoute: Bool?
     var headingUp = false
     var haptics = true
     var animations = true

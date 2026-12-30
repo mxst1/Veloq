@@ -14,6 +14,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     @Published var message: String?
     @Published var denied = false
     @Published var waiting = false
+    @Published private(set) var detectionArmed = false
     @Published private(set) var reducedAccuracy = false
     @Published private(set) var recovered = false
     @Published private(set) var storeReady = false
@@ -31,7 +32,9 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     private let motion = CMMotionManager()
     private var engine = TelemetryEngine()
     private var acceptingSince = Date.distantFuture
-    private var pendingStart = false
+    private enum StartIntent { case manual, closedCourse, armVehicleMotion }
+    private var pendingStart: StartIntent?
+    private lazy var tripWatch = VehicleMotionWatch()
     private var timer: Timer?
     let laboratory: Bool
     #if DEBUG
@@ -102,37 +105,73 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         catch { message = error.localizedDescription }
     }
 
-    func startOrResume() {
-        guard storeReady, current?.state != .recording else { return }
+    func startOrResume() { request(.manual) }
+    func startCourseSession() {
+        guard current == nil else { return }
+        request(.closedCourse)
+    }
+    func armAutomaticStart() {
+        guard !laboratory, current == nil else { return }
+        request(.armVehicleMotion)
+    }
+    func cancelAutomaticStart() {
+        if pendingStart == .armVehicleMotion { pendingStart = nil; waiting = false }
+        if detectionArmed { tripWatch.stop(); detectionArmed = false }
+    }
+    private func request(_ intent: StartIntent) {
+        guard storeReady, !waiting, current?.state != .recording else { return }
+        cancelAutomaticStart()
         #if DEBUG
-        if laboratory { begin(); return }
+        if laboratory { begin(course: intent == .closedCourse); return }
         #endif
         switch location.authorizationStatus {
         case .notDetermined:
-            pendingStart = true
+            pendingStart = intent
             waiting = true
             location.requestWhenInUseAuthorization()
-        case .authorizedAlways, .authorizedWhenInUse: begin()
+        case .authorizedAlways, .authorizedWhenInUse: authorized(intent)
         default: denied = true
+        }
+    }
+    private func authorized(_ intent: StartIntent) {
+        guard intent == .armVehicleMotion else { begin(course: intent == .closedCourse); return }
+        detectionArmed = true
+        tripWatch.start { [weak self] event in
+            guard let self, self.detectionArmed else { return }
+            self.detectionArmed = false
+            switch event {
+            case .detected:
+                guard self.current == nil, self.storeReady else { return }
+                let permission = self.location.authorizationStatus
+                guard permission == .authorizedAlways || permission == .authorizedWhenInUse else {
+                    self.denied = true; return
+                }
+                self.begin()
+            case .expired: break
+            case .denied: self.message = "Motion access is off. You can still start a drive manually."
+            case .unavailable: self.message = "Vehicle motion detection is unavailable on this device. Start your drive manually."
+            }
         }
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         reducedAccuracy = manager.accuracyAuthorization == .reducedAccuracy
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
-            if pendingStart { pendingStart = false; waiting = false; begin() }
+            if let intent = pendingStart { pendingStart = nil; waiting = false; authorized(intent) }
         case .denied, .restricted:
-            let wasRequested = pendingStart || current?.state == .recording
-            pendingStart = false
+            let wasRequested = pendingStart != nil || detectionArmed || current?.state == .recording
+            cancelAutomaticStart()
+            pendingStart = nil
             waiting = false
             if current?.state == .recording { pause() }
             if wasRequested { denied = true }
         default: break
         }
     }
-    private func begin() {
+    private func begin(course: Bool = false) {
         let now = Date()
         var session = current ?? Drive(vehicleID: vehicle?.id, vehicleName: vehicle?.name ?? "", started: now, checkpoint: now)
+        if current == nil && course { session.courseSession = true }
         if current != nil { session.segment += 1 }
         session.state = .recording
         session.checkpoint = now

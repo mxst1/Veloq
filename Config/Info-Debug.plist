@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundleName</key><string>Veloq</string>
+<key>CFBundleDisplayName</key><string>Veloq</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>UILaunchScreen</key><dict/>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>NSLocationWhenInUseUsageDescription</key><string>Veloq uses precise location to measure speed and save your route while you record a drive, including with the screen locked.</string>
+<key>NSMotionUsageDescription</key><string>Veloq uses motion during a drive to check acceleration estimates against phone movement and, if you opt in, to detect vehicle motion while Veloq is open.</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.veloq.party</string><key>CFBundleURLSchemes</key><array><string>veloq</string></array></dict></array>
+<key>VeloqServiceURL</key><string>$(VELOQ_SERVICE_URL)</string>
+<key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict><key>127.0.0.1</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict></dict></dict>
+<key>UIBackgroundModes</key><array><string>location</string></array>
+</dict></plist>

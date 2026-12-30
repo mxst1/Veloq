@@ -8,6 +8,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - run: swift test
+      - name: Private service integration tests
+        run: python3 -m unittest discover -s server -v
       - name: Check native sources against the simulator SDK
         run: |
           sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"

@@ -101,6 +101,7 @@ struct Cockpit: View {
                     VehiclePicker()
                     PrimaryAction(title: app.waiting ? "Waiting for permission" : "Start recording", icon: "record.circle", action: app.startOrResume)
                         .disabled(app.waiting || !app.storeReady)
+                    DriveStartOptions()
                 } else {
                     if app.reducedAccuracy {
                         Button("Enable Precise Location in Settings") {

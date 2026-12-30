@@ -10,6 +10,12 @@ The speedometer reads GPS velocity when the receiver gives a usable accuracy est
 
 Each car has its own log. A nickname is enough to get started. Add the year, drivetrain, modifications and a photo whenever you like.
 
+## More than the logbook
+
+Trip options can arm one foreground, motion-triggered recording or open a private, pre-declared authorized-course session. Course review displays uncertainty ranges after recording, never live timing or road-racing comparisons.
+
+Social is optional. Run the private development service in `server/` to try accounts, friend requests, temporary group parties and explicitly opted-in live position sharing. The local recorder needs no server. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
+
 ## Run it
 
 Open `Veloq.xcodeproj` in Xcode 16 or later, choose the Veloq scheme and an iPhone running iOS 17 or later. The simulator can run the interface. For real telemetry, select your signing team and run on your iPhone.
@@ -18,7 +24,11 @@ Run `swift test` on macOS for the sensor filter and SQLite logbook. Run `bash sc
 
 ## Project status
 
-This is the local-first iPhone stage. Device calibration, locked-screen endurance, and battery testing are still open. The next stages cover optional accounts and temporary driving parties. [Roadmap](ROADMAP.md) · [Field tests](TESTING.md)
+This is the local-first iPhone app plus a private development social service. Device calibration, locked-screen endurance, battery testing, native regression testing of the new features and two-phone network acceptance are still open. The optional CarPlay prototype is not enabled and requires Apple approval; no public service or Android build is included. [Roadmap](ROADMAP.md) · [Field tests](TESTING.md)
 
-For implementation details, see the [recorder architecture](ARCHITECTURE.md), [development notes](DEVELOPMENT.md), [privacy notes](PRIVACY.md) and [change log](CHANGELOG.md).
+For implementation details, see the [recorder architecture](ARCHITECTURE.md), [drive assists](DRIVE-ASSISTS.md), [development notes](DEVELOPMENT.md), [privacy notes](PRIVACY.md), [private service](server/README.md) and [change log](CHANGELOG.md).
 
+
+## Dec. 30 verification
+
+Portable Swift 6.0.3/SQLite: 24 XCTest cases passed, and all 32 Swift source/test files syntax-parsed. Private development service: ten real loopback HTTP integration tests passed. Simulator selector tooling: four tests passed. These checks do not establish successful Apple SDK compilation, simulator UI execution, signed iPhone installation, physical GPS accuracy or two-device operation. The next gate is a native macOS CI/Xcode run.

@@ -8,15 +8,30 @@ Use a Mac with Xcode 16 or later and an installed iPhone simulator runtime. The 
 
 ## Tests
 
-Run `swift test` at the repository root on macOS. For the full iPhone suite, run `bash scripts/ios-check.sh`. It chooses an installed compact iPhone, builds Release, starts a 20 m/s CoreSimulator route, runs the Debug UI suite, exports screenshots and clears the route. Pass `large` for a larger iPhone. CI publishes screenshots and the test summary under the Actions run.
-
-When running the Core Location test from Xcode, boot the chosen simulator, start the same route, then press Command-U. The expected speed is 72 km/h.
+On macOS with Xcode, run these commands from the repository root. Simulator signing isn't required. Pick an installed iOS runtime supported by your Xcode, iOS 17 or newer.
 
 ```sh
-xcrun simctl location booted start --speed=20 --interval=1 37.3317,-122.0307 37.3317,-121.6500
+swift test
+bash scripts/ios-check.sh compact
+bash scripts/ios-check.sh large
 ```
 
-After interactive testing, clear the simulator route with `xcrun simctl location booted clear`.
+Both lanes compile Release, run the Debug UI suite and export screenshots and a summary to `build/`. The compact lane also compiles the optional CarPlay source and tests simulator selection. In Xcode, select the test iPhone and press Command-U. The Core Location test waits until recording starts, feeds the simulated receiver measured 20 m/s fixes, then clears the override. Do not start a separate route. [How simulated location works](https://developer.apple.com/documentation/xcode/simulating-location-in-tests).
+
+## If you're developing on Windows
+
+* **Today, on the PC:** with Python 3.11+ run `python -m unittest discover -s scripts -p "test_*.py"` and `python -m unittest discover -s server -v`. These check tooling and the companion service; neither is an iPhone build. See [server setup](server/README.md) to run the service locally.
+* **See the actual app:** copy the entire working tree (including newly added source files) to a Mac with [compatible Xcode](https://developer.apple.com/xcode/system-requirements/) or use an authorized macOS build runner. Apple's iOS Simulator does not run natively in Windows or Linux. The checked-in GitHub workflow tests the commit it checks out; a re-run or manual dispatch of a previous revision does **not** test your unpushed working tree. Its screenshots and test summaries are not installable apps.
+* **Run on your iPhone:** from the Mac, pair the iPhone with Xcode, enable Developer Mode and select that phone as the run destination. A free Personal Team can provision ordinary personal-device tests for limited periods. Distribution through TestFlight needs an enrolled Apple Developer Program team. Simulator builds cannot be installed on an iPhone. [Apple account differences](https://developer.apple.com/help/account/basics/about-your-developer-account/).
+
+## CarPlay: separate, approval-gated build
+
+The ordinary iPhone build does not advertise CarPlay. The prototype in `Veloq/Platform/CarPlayLogbook.swift` only displays trip-recording status or a saved trip's date, distance and duration as an Apple information template. It does not request location, show a live performance dashboard, or control the recorder. No entitlement, provisioning profile, or scene manifest is enabled by this repository.
+
+1. Run `bash scripts/check-carplay.sh` on a Mac to catch SDK/type errors. This builds optional code without registering a CarPlay scene or signing a device. It is not an entitlement or a connection test.
+2. An enrolled team must [request the appropriate CarPlay entitlement](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development) for the actual use case. [Driving task](https://developer.apple.com/documentation/carplay/driving-task) eligibility and the allowed templates are Apple's decision. No approval is assumed.
+3. Only if approved: create a separate configuration with the team's provisioned entitlement and `VELOQ_CARPLAY` in Swift Active Compilation Conditions. Keep the iPhone scene. In the optional configuration's `UIApplicationSceneManifest`, enable multiple scenes and add `CPTemplateApplicationSceneSessionRoleApplication` under `UISceneConfigurations`. The array's dictionary uses `UISceneConfigurationName = Veloq logbook`, `UISceneClassName = CPTemplateApplicationScene` and `UISceneDelegateClassName = $(PRODUCT_MODULE_NAME).CarPlayLogbookScene`. [Apple scene configuration](https://developer.apple.com/documentation/carplay/building-your-apps-initial-carplay-interface).
+4. With the authorized build, [connect Apple's CarPlay Simulator](https://developer.apple.com/documentation/carplay/testing-your-app-in-carplay-simulator), then test connection, disconnection and relaunch with the real iPhone and a **parked** compatible car. Verify phone and head unit show the same single session. A compile check, a simulator screenshot, and a real head-unit test answer three different questions.
 
 For a hands-on rehearsal, open Settings in a Debug build and choose **Open isolated replay lab**. Its synthetic route includes a stationary start, movement, a low-quality fix and a signal gap. Choose **Replay a saved route** to reprocess a local drive's accepted coordinates instead. The replay supplies representative sensor uncertainties because the full raw receiver stream isn't archived. Long interruptions are shortened to nine seconds so you can watch the signal expire and recover.
 

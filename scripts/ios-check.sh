@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 xcodebuild -version
+if [[ "${1:-compact}" == compact ]]; then
+    bash scripts/check-carplay.sh
+    python3 -m unittest discover -s scripts -p 'test_*.py'
+fi
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
 device="$(xcrun simctl list devices available -j | python3 scripts/choose-simulator.py "${1:-compact}" "$sdk")"
 destination="id=$device,arch=$(uname -m)"
 xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -configuration Release -destination "$destination" build CODE_SIGNING_ALLOWED=NO
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl bootstatus "$device" -b
-# Continuous fresh fixes from CoreSimulator exercise the app's real location delegate.
-xcrun simctl location "$device" start --speed=20 --interval=1 37.3317,-122.0307 37.3317,-121.6500
-trap 'xcrun simctl location "$device" clear' EXIT
+# DriveFlowTests feeds Core Location via XCUIDevice *after* permission and
+# Start. Do not overwrite the developer's unrelated simctl route settings.
 mkdir -p build
 result="build/DriveFlow-$(date +%s).xcresult"
 status=0

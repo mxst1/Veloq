@@ -40,6 +40,8 @@ struct Drive: Codable, Identifiable, Hashable {
     var segment = 0
     var title = ""
     var notes = ""
+    // Selected before recording. Nil for ordinary drives and all legacy records.
+    var courseSession: Bool? = nil
     var name: String { title.isEmpty ? started.formatted(date: .abbreviated, time: .shortened) : title }
     var meanSpeed: Double? { moving > 0 ? distance / moving : nil }
     mutating func tick(_ time: Date) {

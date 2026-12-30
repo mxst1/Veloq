@@ -1,4 +1,12 @@
 # Changes
+## Development checkpoint — expanded iPhone features
+
+- Added optional private development accounts, friends, expiring invite-code parties and explicit foreground location sharing with a server-enforced expiry.
+- Added selective summary vault, export and deletion; no automatic route or photo uploads.
+- Added one-trip motion detection and private post-drive authorized-course estimates with receiver uncertainty; the manual recorder remains the default.
+- Refined map preferences and accessibility while retaining existing appearance settings.
+- Added a guarded CarPlay logbook prototype that is not enabled in regular iPhone builds.
+- Added service integration tests and expanded native test coverage. Native execution of the new source and physical-device checks remain release gates.
 
 ## 0.1 · Local iPhone logbook
 

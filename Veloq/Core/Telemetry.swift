@@ -37,6 +37,9 @@ struct TrackPoint: Codable, Identifiable {
     var lateralG: Double?
     var distance: Double
     var movingSeconds: Double
+    // Preserve receiver uncertainty for post-drive analysis. Never infer it for old data.
+    var receiverSpeed: Double? = nil
+    var receiverSpeedAccuracy: Double? = nil
 }
 
 struct TelemetryEngine {
@@ -130,7 +133,9 @@ struct TelemetryEngine {
                                longitude: parked ? last!.longitude : fix.longitude,
                                accuracy: fix.horizontalAccuracy, segment: segment, speed: speed, source: source,
                                altitude: altitude, course: heading, acceleration: acceleration, lateralG: lateral,
-                               distance: distance, movingSeconds: movingSeconds)
+                               distance: distance, movingSeconds: movingSeconds,
+                               receiverSpeed: source == .receiver ? fix.speed : nil,
+                               receiverSpeedAccuracy: source == .receiver ? fix.speedAccuracy : nil)
         if anchor == nil || distance > 0 || speed == 0 || (speed == nil && anchorTime >= Self.signalTimeout) { anchor = point }
         if let v = speed {
             let alpha = 1 - exp(-dt / 0.65)

@@ -73,6 +73,7 @@ struct DriveDetail: View {
     @Environment(\.dismiss) var dismiss
     var id: UUID
     @State private var points: [TrackPoint] = []
+    @State private var courseRuns: [CourseAnalysis.Run] = []
     @State private var metric = TraceColor.speed
     @State private var index = 0
     @State private var playing = false
@@ -103,6 +104,7 @@ struct DriveDetail: View {
                             DataCell(label: "Ascent", value: reading(u.height(d.climb)), unit: u.heightLabel)
                             DataCell(label: "Peak braking", value: reading(d.hardestBrake, digits: 1), unit: "m/s²")
                         }
+                        if d.courseSession == true { CourseRecap(runs: courseRuns) }
                     }.padding(18)
                 }.navigationTitle("Drive record").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Menu {
@@ -128,7 +130,12 @@ struct DriveDetail: View {
                         }.presentationDetents([.medium,.large])
                     }
             }
-        }.task(id: id) { points = app.points(id) }
+        }.task(id: id) {
+            points = app.points(id)
+            if let drive = app.history.first(where: { $0.id == id }) {
+                courseRuns = CourseAnalysis.runs(drive: drive, points: points)
+            }
+        }
             .task(id: playing) {
                 guard playing else { return }
                 let wall = Date(), start = points[index].time

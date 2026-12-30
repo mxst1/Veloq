@@ -6,7 +6,18 @@ The Swift package includes a two-hour trace at 20 m/s. Its expected totals are 1
 
 Database tests reopen a live session, migrate an existing drive, reject a newer schema and verify cascading deletion. One test forces the point insert to fail after the summary update. Reading the record must show the original distance and point count.
 
-The iPhone scheme exercises the production interface with a Debug-only isolated data store. One flow delivers timestamped positions through the simulator's Core Location service. A second uses the replay lab to record, pause, resume, save and inspect a drive. The suite also restarts an interrupted drive, denies location permission, changes themes and inspects the garage. The workflow builds Release separately and saves screenshots as XCTest attachments.
+The iPhone scheme exercises the production interface with a Debug-only isolated data store. One test feeds timestamped positions through XCTest's system location proxy **after** location permission is granted and recording has started; it expects about 72 km/h and a scrub-able route in history. A second uses the replay lab to record, pause, resume, save and inspect a drive. The suite also restarts an interrupted drive, denies location permission, changes themes, checks map preferences across relaunch and reset, and inspects the garage. The workflow builds Release separately and saves screenshots as XCTest attachments. See [development instructions](DEVELOPMENT.md) for the commands.
+
+### Map and accessibility pass
+
+1. Use the isolated replay lab. While parked before playback, choose Wide and **Bold route line** in Settings; do not change the regular logbook's preferences. During replay, the live map should follow at wider framing. Pan, allow the next fix, then use Recenter. It must keep the panned position until you ask to follow again.
+2. Record at least two segments and save the rehearsal. In History, switch trace metrics and scrub. The selected sample text and marker should agree, and the pause must not appear as a connecting line. Switch flat and Perspective basemaps; the *saved* route should change pitch, not only its background color.
+3. Turn on iOS **Differentiate Without Color**, **Increase Contrast**, and **Reduce Motion**. Low/medium/high history readings should remain distinguishable by line weight; unavailable readings use a dashed line. Check the selected value aloud with VoiceOver and that recentering doesn't animate when Reduce Motion is on. Turn these controls back to the tester's original values afterward.
+4. With a private fixture crossing longitude +180/-180, verify History frames the crossing locally, not the whole world. Do not use a real home location in a test screenshot.
+
+### Release evidence, not assumptions
+
+Keep the revision and run number with each result: Xcode SDK typecheck, compact/large simulator UI results, signed iPhone field test and optional CarPlay test are separate gates. The optional CarPlay source compile in the compact lane does **not** attest to entitlement, runtime connection or device accuracy. Verify private social sharing with two consenting test accounts/devices and an explicitly configured HTTPS service; a local loopback service test alone does not verify that deployment.
 
 ## Device acceptance
 

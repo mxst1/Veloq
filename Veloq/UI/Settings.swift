@@ -24,7 +24,7 @@ struct SettingsView: View {
                     }
                     NavigationLink("Telemetry widgets") { WidgetEditor() }
                 }
-                Section("Map") { choice("Appearance", $app.prefs.map); Toggle("Heading up", isOn: $app.prefs.headingUp) }
+                Section("Map") { choice("Appearance", $app.prefs.map); Toggle("Heading up", isOn: $app.prefs.headingUp); MapPreferencesControls() }
                 Section("Feedback") {
                     Toggle("Selection haptics", isOn: $app.prefs.haptics)
                     Toggle("Interface animations", isOn: $app.prefs.animations)
