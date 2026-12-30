@@ -69,6 +69,12 @@ class NativeReceiverVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "out-of-route"):
             fixture.verify_database(self.path, LIVE)
 
+    def test_pre_start_location_is_never_counted(self):
+        self.points[0]["time"] = 999
+        self.write_db()
+        with self.assertRaisesRegex(RuntimeError, "Stale or out-of-route"):
+            fixture.verify_database(self.path, LIVE)
+
 
 if __name__ == "__main__":
     unittest.main()

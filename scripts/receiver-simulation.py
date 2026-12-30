@@ -95,16 +95,19 @@ def check(device, app, output):
         token = str(uuid.uuid4()).upper()
         folder = container / "tmp" / ("test." + token)
         require(not folder.exists(), "Unexpected pre-existing QA logbook.")
+        # Standalone (not under XCTest) lets us establish the operating-system
+        # location provider before Veloq subscribes. Keep the route moving so
+        # it produces fresh coordinates after recording starts. The actual
+        # Recorder and the read-only DB check reject pre-start fixes.
+        call("location", device, "set", START)
+        time.sleep(1)
+        call("location", device, "start", "--speed=20", "--interval=1", START, END)
+        print("Native receiver: simulator started the 20 m/s route before app launch.", flush=True)
+        time.sleep(2)
         environment = dict(os.environ, SIMCTL_CHILD_VELOQ_TEST_ID=token)
         call("launch", device, BUNDLE, "-ui-isolated", "-ui-receiver-log", "-qa-native-receiver", env=environment)
         wait_for(folder / "native-ready", 40)
         print("Native receiver: authorized Recorder started outside XCTest.", flush=True)
-        # Prime a system-level fix, then use CoreSimulator's own interpolation
-        # for the moving 20 m/s route. No coordinate is passed to Veloq itself.
-        call("location", device, "set", START)
-        time.sleep(1)
-        call("location", device, "start", "--speed=20", "--interval=1", START, END)
-        print("Native receiver: simulator started the 20 m/s route.", flush=True)
         wait_for(folder / "native-live.json", 65)
         live = json.loads((folder / "native-live.json").read_text())
         verify_live(live)

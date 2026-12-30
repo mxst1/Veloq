@@ -23,7 +23,10 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     private lazy var location: CLLocationManager = {
         let manager = CLLocationManager()
         manager.delegate = self
-        manager.activityType = .automotiveNavigation
+        // This is a passive logbook, not turn-by-turn navigation. Avoid the
+        // navigation-specific activity policy (including map correction on
+        // the tested iOS runtime); we explicitly control when updates stop.
+        manager.activityType = .other
         // Measure the best available position rather than asking Core Location
         // for navigation-specific sensor fusion/map correction. A logbook must
         // reflect the actual travelled path, not a snapped navigation route.
@@ -263,7 +266,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         location.showsBackgroundLocationIndicator = true
         location.startUpdatingLocation()
         #if DEBUG
-        if logReceiverQuality { receiverLog.notice("Started Core Location. Authorization \(self.location.authorizationStatus.rawValue), reduced precision \(self.reducedAccuracy), desired accuracy \(self.location.desiredAccuracy).") }
+        if logReceiverQuality { receiverLog.notice("Started Core Location. Authorization \(self.location.authorizationStatus.rawValue), reduced precision \(self.reducedAccuracy), desired accuracy \(self.location.desiredAccuracy), activity \(self.location.activityType.rawValue).") }
         #endif
         if motion.isDeviceMotionAvailable {
             motion.deviceMotionUpdateInterval = 0.2
