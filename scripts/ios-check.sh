@@ -31,17 +31,22 @@ destination="id=$device,arch=$(uname -m)"
 xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -configuration Release -destination "$destination" build CODE_SIGNING_ALLOWED=NO
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl bootstatus "$device" -b
-# The host observes an explicit readiness flag from the UI test runner before
-# starting simctl's operating-system location route, after permission + Start.
+# Run UI automation first. The mandatory native receiver integration runs
+# afterward outside XCTest, which has suppressed simulated location callbacks
+# in both hosted iPhone lanes.
 mkdir -p build
 result="build/DriveFlow-$(date +%s).xcresult"
+derived="build/DerivedData-$device"
 status=0
-python3 scripts/receiver-simulation.py "$device" -- xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -destination "$destination" -parallel-testing-enabled NO -resultBundlePath "$result" test CODE_SIGNING_ALLOWED=NO COPY_PHASE_STRIP=NO || status=$?
+xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -destination "$destination" -derivedDataPath "$derived" -parallel-testing-enabled NO -resultBundlePath "$result" test CODE_SIGNING_ALLOWED=NO COPY_PHASE_STRIP=NO || status=$?
 if [[ -d "$result" ]]; then
     xcrun xcresulttool export attachments --path "$result" --output-path build/screens
     xcrun xcresulttool get test-results summary --path "$result" > build/summary.json
     cat build/summary.json
 fi
+native_status=0
+python3 scripts/receiver-simulation.py "$device" "$derived/Build/Products/Debug-iphonesimulator/Veloq.app" build || native_status=$?
+if [[ "$status" == 0 ]]; then status="$native_status"; fi
 if [[ "$status" != 0 ]]; then
     xcrun simctl spawn "$device" log show --style compact --last 20m --predicate 'subsystem == "app.veloq.logbook" AND category == "Receiver QA"'
 fi

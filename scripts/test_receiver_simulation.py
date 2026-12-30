@@ -1,6 +1,8 @@
+from contextlib import closing
 import importlib.util
+import json
 import pathlib
-import subprocess
+import sqlite3
 import tempfile
 import unittest
 
@@ -8,86 +10,66 @@ spec = importlib.util.spec_from_file_location("receiver_simulation", pathlib.Pat
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
-
-class Process:
-    """A short stand-in for xcodebuild; each wait advances the test's phase."""
-    def __init__(self, advance, after=4, result=0):
-        self.step = 0
-        self.returncode = None
-        self.advance = advance
-        self.after = after
-        self.result = result
-
-    def poll(self):
-        return self.returncode
-
-    def wait(self, timeout=None):
-        self.step += 1
-        self.advance(self.step)
-        if self.step < self.after:
-            raise subprocess.TimeoutExpired("xcodebuild", timeout)
-        self.returncode = self.result
-        return self.returncode
+LIVE = {"speedKPH": 72, "freshAgeSeconds": 1, "acceptedSamples": 4, "distanceMeters": 60}
 
 
-class ReceiverFixtureTests(unittest.TestCase):
+class NativeReceiverVerificationTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.container = pathlib.Path(self.directory.name)
-        (self.container / "tmp").mkdir()
-        self.marker = self.container / "tmp" / fixture.FLAG
-        self.commands = []
+        self.path = pathlib.Path(self.directory.name) / "drives.sqlite"
+        self.points = [
+            {"time": 1001 + i, "accuracy": 4, "latitude": 37.3317,
+             "longitude": -122.0307 + i * 0.000226, "distance": 0 if i == 0 else 20,
+             "speed": 20}
+            for i in range(4)
+        ]
 
-    def run_command(self, command, **_):
-        self.commands.append(command)
-        if command[2] == "get_app_container":
-            return subprocess.CompletedProcess(command, 0, str(self.container), "")
-        return subprocess.CompletedProcess(command, 0, "", "")
+    def write_db(self, *, active=0, state="finished", points=None, distance=60):
+        if points is None:
+            points = self.points
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE drives(id TEXT PRIMARY KEY, active INTEGER, payload BLOB)")
+            db.execute("CREATE TABLE points(seq INTEGER PRIMARY KEY, drive TEXT, payload BLOB)")
+            db.execute("INSERT INTO drives VALUES(?,?,?)", ("drive", active,
+                       json.dumps({"state": state, "started": 1000, "ended": 1010, "distance": distance})))
+            db.executemany("INSERT INTO points(drive,payload) VALUES(?,?)",
+                           [("drive", json.dumps(p)) for p in points])
+            db.commit()
 
-    def route_commands(self):
-        return [c[4] for c in self.commands if c[2] == "location"]
+    def test_live_and_finished_native_logbook(self):
+        self.write_db()
+        fixture.verify_live(LIVE)
+        result = fixture.verify_database(self.path, LIVE)
+        self.assertEqual(result["savedSamples"], 4)
+        self.assertEqual(result["savedDistanceMeters"], 60)
 
-    def test_starts_only_after_native_ready_then_clears(self):
-        def advance(step):
-            if step == 1:
-                self.assertEqual(self.route_commands(), [])
-                self.marker.touch()
-            elif step == 2:
-                self.assertEqual(self.route_commands(), ["start"])
-                self.marker.unlink()
-        result = fixture.supervise("disposable", Process(advance), run=self.run_command, log=lambda _: None)
-        self.assertEqual(result, 0)
-        self.assertEqual(self.route_commands(), ["start", "clear"])
-        self.assertTrue(all(c[3] == "disposable" for c in self.commands))
+    def test_stopped_stale_or_missing_live_data_fails(self):
+        for fields in ({"speedKPH": 0}, {"freshAgeSeconds": 9}, {"acceptedSamples": 1}, {"distanceMeters": 0}):
+            with self.subTest(fields=fields), self.assertRaises(RuntimeError):
+                fixture.verify_live(dict(LIVE, **fields))
 
-    def test_route_is_cleared_even_when_test_aborts_with_marker(self):
-        def advance(step):
-            if step == 1:
-                self.marker.touch()
-        result = fixture.supervise("disposable", Process(advance, result=65),
-                                   run=self.run_command, log=lambda _: None)
-        self.assertEqual(result, 65)
-        self.assertEqual(self.route_commands(), ["start", "clear"])
+    def test_unfinished_record_is_not_success(self):
+        self.write_db(active=1, state="recording")
+        with self.assertRaisesRegex(RuntimeError, "finish path"):
+            fixture.verify_database(self.path, LIVE)
 
-    def test_missing_readiness_fails_even_if_xcodebuild_passed(self):
-        result = fixture.supervise("disposable", Process(lambda _: None),
-                                   run=self.run_command, log=lambda _: None)
-        self.assertNotEqual(result, 0)
-        self.assertEqual(self.route_commands(), [])
+    def test_missing_samples_fail(self):
+        self.write_db(points=self.points[:1])
+        with self.assertRaisesRegex(RuntimeError, "not saved"):
+            fixture.verify_database(self.path, LIVE)
 
-    def test_failed_start_is_not_counted_as_a_location_test(self):
-        self.marker.touch()
-        def command(args, **kwargs):
-            result = self.run_command(args, **kwargs)
-            if args[2:5] == ["location", "disposable", "start"]:
-                return subprocess.CompletedProcess(args, 1, "", "route failed")
-            return result
-        result = fixture.supervise("disposable", Process(lambda _: None),
-                                   run=command, log=lambda _: None)
-        self.assertNotEqual(result, 0)
-        self.assertEqual(self.route_commands(), ["start", "clear"])
+    def test_stationary_positions_fail_even_with_reported_speed(self):
+        self.write_db(points=[dict(p, longitude=-122.0307) for p in self.points])
+        with self.assertRaisesRegex(RuntimeError, "did not move"):
+            fixture.verify_database(self.path, LIVE)
+
+    def test_out_of_route_fix_fails(self):
+        self.write_db(points=[dict(p, latitude=0) for p in self.points])
+        with self.assertRaisesRegex(RuntimeError, "out-of-route"):
+            fixture.verify_database(self.path, LIVE)
 
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -69,7 +69,69 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             }
             storeReady = true
         } catch { message = error.localizedDescription }
+        #if DEBUG && targetEnvironment(simulator)
+        // A host-driven native receiver check runs outside XCTest. It can only
+        // use a fresh, explicitly identified simulator test logbook.
+        if let folder, !laboratory,
+           ProcessInfo.processInfo.arguments.contains("-ui-isolated"),
+           ProcessInfo.processInfo.arguments.contains("-qa-native-receiver"),
+           let testID = ProcessInfo.processInfo.environment["VELOQ_TEST_ID"].flatMap(UUID.init(uuidString:)),
+           folder.standardizedFileURL == FileManager.default.temporaryDirectory.appendingPathComponent("test." + testID.uuidString).standardizedFileURL {
+            Task { @MainActor [weak self] in await self?.runNativeReceiverQA(folder: folder) }
+        }
+        #endif
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func runNativeReceiverQA(folder: URL) async {
+        // No alternate receiver, filter, metrics or writes to the normal
+        // logbook. Use exactly the same manual-start and save paths as users.
+        guard storeReady, current == nil, history.isEmpty else { return }
+        prefs.onboarded = true
+        prefs.units = .metric
+        try? await Task.sleep(for: .seconds(1))
+        let permission = location.authorizationStatus
+        guard permission == .authorizedAlways || permission == .authorizedWhenInUse else {
+            receiverLog.error("Native QA requires an explicitly authorized disposable simulator."); return
+        }
+        startOrResume()
+        guard current?.state == .recording else { return }
+        defer { if current != nil { end() } }
+        do {
+            try Data().write(to: folder.appendingPathComponent("native-ready"), options: .atomic)
+            let deadline = Date().addingTimeInterval(60)
+            var live = false
+            while Date() < deadline && !Task.isCancelled {
+                let now = Date()
+                if let point = fresh(now), let speed = indicatedSpeed,
+                   (70...74).contains(speed * 3.6), route.count >= 4,
+                   (current?.distance ?? 0) >= 30, (0...3).contains(now.timeIntervalSince(point.time)) {
+                    let stats: [String: Any] = [
+                        "speedKPH": speed * 3.6, "freshAgeSeconds": now.timeIntervalSince(point.time),
+                        "acceptedSamples": route.count, "distanceMeters": current?.distance ?? 0
+                    ]
+                    let receipt = try JSONSerialization.data(withJSONObject: stats)
+                    try receipt.write(to: folder.appendingPathComponent("native-live.json"), options: .atomic)
+                    live = true
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            if !live { receiverLog.error("Native QA timed out without a fresh 70–74 km/h receiver route."); return }
+            // Let the host save an actual cockpit screenshot before finishing.
+            let finish = folder.appendingPathComponent("native-finish")
+            let finishDeadline = Date().addingTimeInterval(30)
+            while !FileManager.default.fileExists(atPath: finish.path) && Date() < finishDeadline && !Task.isCancelled {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            guard FileManager.default.fileExists(atPath: finish.path) else { return }
+            let id = current?.id
+            end()
+            guard current == nil, history.first?.id == id, history.first?.state == .finished else { return }
+            try Data().write(to: folder.appendingPathComponent("native-saved"), options: .atomic)
+        } catch { receiverLog.error("Native receiver check failed to complete: \(error.localizedDescription)") }
+    }
+    #endif
 
     var vehicle: Vehicle? { garage.first { $0.id == prefs.activeVehicle } }
     func points(_ id: UUID) -> [TrackPoint] {

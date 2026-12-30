@@ -31,5 +31,7 @@ jobs:
           path: |
             build/screens
             build/summary.json
+            build/native-receiver.json
+            build/native-receiver.log
           retention-days: 5
 
