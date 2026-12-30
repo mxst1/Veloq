@@ -34,10 +34,14 @@ struct SettingsView: View {
                 if !app.laboratory {
                     Section("Development") {
                         Button("Open isolated replay lab") {
-                            let key = "lab." + UUID().uuidString
-                            let sandbox = Recorder(folder: FileManager.default.temporaryDirectory.appendingPathComponent(key), defaults: UserDefaults(suiteName: key)!, laboratory: true)
-                            sandbox.prefs.onboarded = true
-                            lab = sandbox
+                            openLab()
+                        }
+                        if !app.history.isEmpty {
+                            Menu("Replay a saved route") {
+                                ForEach(app.history) { drive in
+                                    Button(drive.name) { openLab(drive: drive) }
+                                }
+                            }
                         }
                     }
                 }
@@ -62,6 +66,19 @@ struct SettingsView: View {
         }
         #endif
     }
+    #if DEBUG
+    private func openLab(drive: Drive? = nil) {
+        let key = "lab." + UUID().uuidString
+        let sandbox = Recorder(folder: FileManager.default.temporaryDirectory.appendingPathComponent(key), defaults: UserDefaults(suiteName: key)!, laboratory: true)
+        sandbox.prefs.onboarded = true
+        if let drive {
+            let points = app.points(drive.id)
+            guard !points.isEmpty else { app.message = "This drive has no GPS samples to replay."; return }
+            sandbox.recordedReplay = RecordedReplay(points: points)
+        }
+        lab = sandbox
+    }
+    #endif
     func choice<T>(_ title: String, _ value: Binding<T>) -> some View where T: RawRepresentable & CaseIterable & Hashable, T.RawValue == String {
         Picker(title, selection: value) { ForEach(Array(T.allCases), id: \.self) { Text($0.rawValue).tag($0) } }
             .pickerStyle(.menu).accessibilityIdentifier(title)

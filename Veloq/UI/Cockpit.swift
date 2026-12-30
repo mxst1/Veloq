@@ -18,8 +18,10 @@ struct SpeedDial: View {
                     let r = min(w * 0.43, h * 0.80)
                     func point(_ n: Double, inset: CGFloat) -> CGPoint {
                         if style == .rail { return CGPoint(x: 14 + (w - 28) * n, y: 28 + inset) }
-                        let angle = (195 + 150 * n) * .pi / 180
-                        return CGPoint(x: center.x + (r - inset) * cos(angle), y: center.y + (r - inset) * sin(angle))
+                        let angle: Double = (195 + 150 * n) * Double.pi / 180
+                        let dx: Double = cos(angle)
+                        let dy: Double = sin(angle)
+                        return CGPoint(x: center.x + (r - inset) * CGFloat(dx), y: center.y + (r - inset) * CGFloat(dy))
                     }
                     for i in 0...60 {
                         let n = Double(i) / 60, major = i % 15 == 0, medium = i % 5 == 0
@@ -50,6 +52,7 @@ struct SpeedDial: View {
             VStack { Spacer(); Caption(label).foregroundStyle(p.muted) }
         }.frame(height: 202).accessibilityElement(children: .ignore)
             .accessibilityLabel(label).accessibilityValue(value.map { reading($0) + " " + units.speedLabel } ?? "Unavailable")
+            .accessibilityIdentifier("speed-instrument")
     }
 }
 

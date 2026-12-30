@@ -16,7 +16,9 @@ final class DriveFlowTests: XCTestCase {
         shot("02-home")
         app.buttons["Start drive"].tap()
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
-        sleep(3)
+        let speed = app.descendants(matching: .any)["speed-instrument"]
+        let moving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH '45 '"), object: speed)
+        XCTAssertEqual(XCTWaiter.wait(for: [moving], timeout: 35), .completed)
         shot("03-cockpit")
         app.buttons["Pause"].tap()
         app.buttons["Resume"].tap()

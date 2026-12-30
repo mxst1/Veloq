@@ -18,8 +18,11 @@ struct DriveRow: View {
 }
 struct HistoryView: View {
     @EnvironmentObject var app: Recorder
-    @State private var search = "", vehicle = ""
-    @State private var days = 0, minutes = 0, distance = 0
+    @State private var search = ""
+    @State private var vehicle = ""
+    @State private var days = 0
+    @State private var minutes = 0
+    @State private var distance = 0
     @State private var filter = false
     var filtered: [Drive] {
         app.history.filter { d in
@@ -72,8 +75,11 @@ struct DriveDetail: View {
     @State private var points: [TrackPoint] = []
     @State private var metric = TraceColor.speed
     @State private var index = 0
-    @State private var playing = false, editing = false, deleting = false
-    @State private var title = "", notes = ""
+    @State private var playing = false
+    @State private var editing = false
+    @State private var deleting = false
+    @State private var title = ""
+    @State private var notes = ""
     @State private var exporting = false
     @State private var document = RouteDocument()
     var body: some View {
@@ -174,14 +180,30 @@ private struct TraceChart: View {
     let units: UnitSystem
     let selected: Date
     struct Mark: Identifiable { var id: Date; var value: Double; var run: Int }
-    var marks: [Mark] {
+    @State private var marks: [Mark] = []
+    private struct ChartInput: Equatable { let first: Date?; let count: Int; let metric: TraceColor; let units: UnitSystem }
+    private func prepareMarks() -> [Mark] {
+        var result: [Mark] = [], bucket: [Mark] = []
         var run = 0, previous: Int?
-        return points.compactMap { p in
-            guard let number = converted(p, metric: metric, units: units) else { previous = nil; return nil }
-            if previous != p.segment { run += 1 }
-            previous = p.segment
-            return Mark(id: p.time, value: number, run: run)
+        let stride = max(1, Int(ceil(Double(points.count) / 220)))
+        func flush() {
+            guard let first = bucket.first, let last = bucket.last,
+                  let low = bucket.min(by: { $0.value < $1.value }),
+                  let high = bucket.max(by: { $0.value < $1.value }) else { return }
+            for mark in [first, low, high, last].sorted(by: { $0.id < $1.id }) where result.last?.id != mark.id {
+                result.append(mark)
+            }
+            bucket.removeAll(keepingCapacity: true)
         }
+        for p in points {
+            guard let number = converted(p, metric: metric, units: units) else { flush(); previous = nil; continue }
+            if previous != p.segment { flush(); run += 1 }
+            previous = p.segment
+            bucket.append(Mark(id: p.time, value: number, run: run))
+            if bucket.count == stride { flush() }
+        }
+        flush()
+        return result
     }
     var body: some View {
         Chart {
@@ -190,6 +212,7 @@ private struct TraceChart: View {
             }
             RuleMark(x: .value("Selected", selected)).foregroundStyle(.secondary).lineStyle(StrokeStyle(lineWidth: 1, dash: [3]))
         }.frame(height: 140).accessibilityLabel(metric.rawValue + " over time")
+            .task(id: ChartInput(first: points.first?.time, count: points.count, metric: metric, units: units)) { marks = prepareMarks() }
     }
 }
 

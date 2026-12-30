@@ -119,5 +119,17 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(d.peak, 16)
         XCTAssertEqual(try XCTUnwrap(e.displaySpeed), 16, accuracy: 0.2)
     }
+    func testContinuousTwoHourTrace() throws {
+        var e = TelemetryEngine()
+        var d = Drive(started: start, checkpoint: start)
+        for second in 0...7200 {
+            let p = try XCTUnwrap(put(&e, fix(Double(second), Double(second) * 20, speed: 20)))
+            d.append(p)
+        }
+        XCTAssertEqual(d.distance, 144_000, accuracy: 0.1)
+        XCTAssertEqual(d.seconds, 7200)
+        XCTAssertEqual(d.moving, 7200)
+        XCTAssertEqual(d.segment, 0)
+    }
 }
 

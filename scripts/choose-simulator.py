@@ -3,10 +3,12 @@ import json
 import sys
 
 devices = json.load(sys.stdin)["devices"]
+sdk_major = sys.argv[2].split(".")[0]
 phones = [
     device
-    for runtime, group in sorted(devices.items(), reverse=True)
+    for runtime, group in sorted(devices.items(), key=lambda item: ("iOS-" + sdk_major + "-" in item[0], item[0]), reverse=True)
     if "SimRuntime.iOS-" in runtime
+    if int(runtime.split("iOS-")[-1].split("-")[0]) <= int(sdk_major)
     for device in group
     if device["name"].startswith("iPhone")
 ]

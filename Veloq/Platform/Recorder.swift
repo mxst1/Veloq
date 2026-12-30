@@ -3,7 +3,7 @@ import CoreLocation
 import CoreMotion
 
 @MainActor
-final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
+final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     @Published private(set) var current: Drive?
     @Published private(set) var history: [Drive] = []
     @Published private(set) var garage: [Vehicle] = []
@@ -35,6 +35,7 @@ final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
     let laboratory: Bool
     #if DEBUG
     private var replayIndex = 0
+    var recordedReplay: RecordedReplay?
     #endif
 
     init(folder: URL? = nil, defaults: UserDefaults = .standard, laboratory: Bool = false) {
@@ -141,6 +142,8 @@ final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
         recovered = false
         #if DEBUG
         if laboratory {
+            if recordedReplay?.finished == true, let points = recordedReplay?.points { recordedReplay = RecordedReplay(points: points) }
+            recordedReplay?.resume(at: now)
             timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.replayStep() }
             }
@@ -240,6 +243,12 @@ final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
     #if DEBUG
     private func replayStep() {
+        if recordedReplay != nil {
+            let now = Date()
+            while let fix = recordedReplay?.next(at: now) { accept(fix, now: now) }
+            if recordedReplay?.finished == true { end() }
+            return
+        }
         replayIndex += 1
         let phase = replayIndex % 60
         let now = Date()

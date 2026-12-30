@@ -6,8 +6,12 @@ jobs:
   core:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - run: swift test
+      - name: Check native sources against the simulator SDK
+        run: |
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          git ls-files -z 'Veloq/*.swift' | xargs -0 xcrun swiftc -typecheck -parse-as-library -D DEBUG -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$sdk"
   iphone:
     runs-on: macos-15
     timeout-minutes: 30
@@ -16,9 +20,9 @@ jobs:
       matrix:
         size: [compact, large]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - run: bash scripts/ios-check.sh "${{ matrix.size }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: iphone-${{ matrix.size }}

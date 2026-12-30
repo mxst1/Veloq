@@ -63,7 +63,7 @@ struct PrimaryAction: View {
         Button(action: action) {
             HStack { Image(systemName: icon); Text(title).font(.headline); Spacer(); Image(systemName: "arrow.right") }
                 .padding(.horizontal, 18).frame(minHeight: 54).background(p.accent, in: RoundedRectangle(cornerRadius: 7)).foregroundStyle(p.buttonInk)
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier(title)
     }
 }
 struct Brand: View {
