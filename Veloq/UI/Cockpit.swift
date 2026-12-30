@@ -88,6 +88,7 @@ struct Cockpit: View {
                             Spacer()
                             Label(point.map { "±" + reading($0.accuracy) + " m" } ?? (app.current?.state == .recording ? "Seeking GPS" : "GPS idle"),
                                   systemImage: "antenna.radiowaves.left.and.right").foregroundStyle(p.muted)
+                                .accessibilityIdentifier(point == nil ? "gps-pending" : "gps-fix")
                         }.font(.caption.weight(.semibold))
                         SpeedDial(speed: point == nil ? nil : app.indicatedSpeed, units: app.prefs.units, style: app.prefs.dial,
                                   label: point?.source == .position ? "Position estimate" : "Ground speed")

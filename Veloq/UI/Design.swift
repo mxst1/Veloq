@@ -105,6 +105,8 @@ struct DataCell: View {
                 Text(unit).font(.caption).foregroundStyle(p.muted)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+            .accessibilityLabel(label)
+            .accessibilityValue([value, unit].filter { !$0.isEmpty }.joined(separator: " "))
     }
 }
 

@@ -84,13 +84,14 @@ struct Welcome: View {
                     Caption("First vehicle · optional")
                     TextField("Vehicle nickname", text: $firstVehicle).textFieldStyle(.roundedBorder)
                 }
-                PrimaryAction(title: "Open dashboard", icon: "steeringwheel") {
-                    if let name = firstVehicle.trimmingCharacters(in: .whitespacesAndNewlines).nonempty {
-                        guard app.saveVehicle(Vehicle(nickname: name)) else { return }
-                    }
-                    app.prefs.onboarded = true
-                }
             }.padding(24)
+        }.safeAreaInset(edge: .bottom) {
+            PrimaryAction(title: "Open dashboard", icon: "steeringwheel") {
+                if let name = firstVehicle.trimmingCharacters(in: .whitespacesAndNewlines).nonempty {
+                    guard app.saveVehicle(Vehicle(nickname: name)) else { return }
+                }
+                app.prefs.onboarded = true
+            }.padding(.horizontal, 24).padding(.vertical, 10).background(p.paper)
         }.frame(maxWidth: .infinity).background(p.paper).foregroundStyle(p.ink)
     }
 }
@@ -136,7 +137,7 @@ struct HomeView: View {
                         VStack(alignment: .leading) { Text("Driver record").font(.headline); Text("Level " + String(stats.level) + " · " + String(stats.xp) + " XP").font(.caption).foregroundStyle(p.muted) }
                         Spacer(); Image(systemName: "chevron.right")
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityIdentifier("driver-record")
             }.padding(.horizontal, 18).padding(.bottom, 24)
         }.background(p.paper).toolbar(.hidden, for: .navigationBar).sheet(isPresented: $settings) { SettingsView() }
     }

@@ -33,6 +33,7 @@ struct RouteMap: UIViewRepresentable {
     }
     func updateUIView(_ map: MKMapView, context: Context) {
         let c = context.coordinator
+        c.live = live
         let changed = c.first != points.first?.time || c.count > points.count || c.metric != metric
         if c.look != look {
             map.mapType = look == .satellite ? .hybridFlyover : look == .simple ? .mutedStandard : .standard
@@ -82,8 +83,16 @@ struct RouteMap: UIViewRepresentable {
         if requested { c.follow = true }
         if let index = selected ?? (live && !points.isEmpty ? points.count - 1 : nil), points.indices.contains(index) {
             let pos = points[index]
-            if c.pin == nil { let pin = MKPointAnnotation(); pin.title = live ? "Last recorded fix" : "Selected sample"; map.addAnnotation(pin); c.pin = pin }
+            c.course = pos.course
+            if c.pin == nil {
+                let pin = MKPointAnnotation()
+                pin.title = live ? "Last recorded fix" : "Selected sample"
+                pin.coordinate = pos.coordinate
+                c.pin = pin
+                map.addAnnotation(pin)
+            }
             c.pin?.coordinate = pos.coordinate
+            c.updateMarker(on: map)
             if live && (requested || (newData && c.follow)) {
                 let camera = MKMapCamera(lookingAtCenter: pos.coordinate, fromDistance: 850, pitch: look == .perspective ? 50 : 0, heading: headingUp ? (pos.course ?? 0) : 0)
                 map.setCamera(camera, animated: !changed && !UIAccessibility.isReduceMotionEnabled)
@@ -92,7 +101,7 @@ struct RouteMap: UIViewRepresentable {
         if !live && (changed || newData), let first = points.first {
             var rect = MKMapRect(origin: MKMapPoint(first.coordinate), size: MKMapSize(width: 1, height: 1))
             for point in points { rect = rect.union(.init(origin: MKMapPoint(point.coordinate), size: .init(width: 1, height: 1))) }
-            let pad = max(1200, max(rect.width, rect.height) * 0.12)
+            let pad = max(220, max(rect.width, rect.height) * 0.12)
             map.setVisibleMapRect(rect.insetBy(dx: -pad, dy: -pad), edgePadding: .init(top: 20, left: 12, bottom: 20, right: 12), animated: false)
         }
     }
@@ -110,6 +119,32 @@ struct RouteMap: UIViewRepresentable {
         var pin: MKPointAnnotation?
         var tail: [MKPolyline] = []
         var follow = true
+        var live = false
+        var course: Double?
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            guard annotation is MKPointAnnotation else { return nil }
+            let view = mapView.dequeueReusableAnnotationView(withIdentifier: "sample") ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "sample")
+            view.annotation = annotation
+            view.canShowCallout = false
+            view.isAccessibilityElement = true
+            view.accessibilityLabel = live ? "Last recorded fix" : "Selected sample"
+            style(view, on: mapView)
+            return view
+        }
+        func updateMarker(on map: MKMapView) {
+            guard let pin, let view = map.view(for: pin) else { return }
+            style(view, on: map)
+        }
+        private func style(_ view: MKAnnotationView, on map: MKMapView) {
+            let directional = live && course != nil
+            let symbol = directional ? "location.north.circle.fill" : "circle.inset.filled"
+            let size: CGFloat = live ? 25 : 14
+            let config = UIImage.SymbolConfiguration(pointSize: size, weight: .bold)
+                .applying(UIImage.SymbolConfiguration(paletteColors: [.white, .systemPink]))
+            view.image = UIImage(systemName: symbol, withConfiguration: config)
+            view.transform = directional ? CGAffineTransform(rotationAngle: ((course ?? 0) - map.camera.heading) * .pi / 180) : .identity
+        }
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) { updateMarker(on: mapView) }
         func mapView(_ map: MKMapView, regionWillChangeAnimated animated: Bool) {
             let gestures = map.subviews.flatMap { $0.gestureRecognizers ?? [] }
             if gestures.contains(where: { $0.state == .began || $0.state == .changed }) { follow = false }
