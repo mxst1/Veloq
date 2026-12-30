@@ -11,15 +11,19 @@ jobs:
   iphone:
     runs-on: macos-15
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [compact, large]
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/ios-check.sh
+      - run: bash scripts/ios-check.sh "${{ matrix.size }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: iphone-inspection
+          name: iphone-${{ matrix.size }}
           path: |
             build/screens
-            build/DriveFlow.xcresult
+            build/summary.json
           retention-days: 5
 

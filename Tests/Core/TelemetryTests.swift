@@ -76,5 +76,48 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(DriverStats(drives: [d,d,d,empty]).xp, 25)
         XCTAssertEqual(UnitSystem.imperial.length(1609.344), 1)
     }
+
+    func testStationaryTraceStaysPinnedAndRejectsPlausibleCoordinateJump() throws {
+        var e = TelemetryEngine()
+        let parked = try XCTUnwrap(put(&e, fix(0, 0, speed: 0)))
+        for second in 1...8 {
+            let still = try XCTUnwrap(put(&e, fix(Double(second), Double(second % 4), speed: 0)))
+            XCTAssertEqual(still.longitude, parked.longitude)
+            XCTAssertEqual(still.distance, 0)
+        }
+        XCTAssertNil(put(&e, fix(9, 55, speed: 0)))
+        XCTAssertEqual(put(&e, fix(10, 0, speed: 0))?.distance, 0)
+    }
+
+    func testPausesAndGPSGapsStayOutOfAscentAndExports() throws {
+        var e = TelemetryEngine()
+        var f = fix(0, 0)
+        f.altitude = 10; f.verticalAccuracy = 2
+        let a = try XCTUnwrap(put(&e, f))
+        f = fix(1, 10); f.altitude = 17; f.verticalAccuracy = 2
+        let b = try XCTUnwrap(put(&e, f))
+        let c = try XCTUnwrap(put(&e, fix(20, 900, speed: -1)))
+        var d = Drive(started: start, checkpoint: start)
+        [a,b,c].forEach { d.append($0) }
+        XCTAssertEqual(d.climb, 7)
+        d.state = .paused
+        d.tick(start.addingTimeInterval(100))
+        XCTAssertEqual(d.seconds, 20)
+        let xml = RouteExport.gpx([a,b,c])
+        XCTAssertEqual(xml.components(separatedBy: "<trkseg>").count - 1, 2)
+        let rows = RouteExport.csv([a,c]).split(separator: "\n")
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.last?.split(separator: ",", omittingEmptySubsequences: false)[5], "")
+    }
+
+    func testRealisticSpeedStepSettlesQuicklyAndPeakUsesUnsmoothedReading() throws {
+        var e = TelemetryEngine()
+        var d = Drive(started: start, checkpoint: start)
+        for (i, speed) in [10.0, 12, 14, 16, 16].enumerated() {
+            d.append(try XCTUnwrap(put(&e, fix(Double(i), Double(i) * 13, speed: speed))))
+        }
+        XCTAssertEqual(d.peak, 16)
+        XCTAssertEqual(try XCTUnwrap(e.displaySpeed), 16, accuracy: 0.2)
+    }
 }
 

@@ -41,29 +41,37 @@ struct RouteMap: UIViewRepresentable {
         }
         if changed {
             map.removeOverlays(map.overlays)
+            c.tail = []
             c.count = 0
             c.first = points.first?.time
             c.metric = metric
         }
         let newData = points.count != c.count
         if newData || changed {
-            // Batch each uninterrupted color run into a polyline on history maps.
+            // Extend the last live block. Completed blocks stay on the map.
+            if live { map.removeOverlays(c.tail); c.tail = [] }
+            let tailStart = 1 + max(0, points.count - 1) / 64 * 64
             var coords: [CLLocationCoordinate2D] = []
             var band = -2
+            var lastEdge = 0
             func flush() {
                 guard coords.count > 1 else { return }
                 let line = MKPolyline(coordinates: coords, count: coords.count)
                 line.title = String(band)
                 map.addOverlay(line)
+                if live && lastEdge >= tailStart { c.tail.append(line) }
             }
-            let lower = max(1, c.count)
+            let lower = live ? 1 + max(0, c.count - 1) / 64 * 64 : max(1, c.count)
             if lower < points.count {
                 for i in lower..<points.count {
                     let a = points[i-1], b = points[i]
                     if a.segment != b.segment { flush(); coords = []; band = -2; continue }
                     let next = live ? 2 : Self.band(metric.value(b), metric: metric)
-                    if next != band || coords.isEmpty { flush(); coords = [a.coordinate]; band = next }
+                    if next != band || coords.isEmpty || (live && (i - 1).isMultiple(of: 64)) {
+                        flush(); coords = [a.coordinate]; band = next
+                    }
                     coords.append(b.coordinate)
+                    lastEdge = i
                 }
             }
             flush()
@@ -74,7 +82,7 @@ struct RouteMap: UIViewRepresentable {
         if requested { c.follow = true }
         if let index = selected ?? (live && !points.isEmpty ? points.count - 1 : nil), points.indices.contains(index) {
             let pos = points[index]
-            if c.pin == nil { let pin = MKPointAnnotation(); pin.title = live ? "Vehicle" : "Selected sample"; map.addAnnotation(pin); c.pin = pin }
+            if c.pin == nil { let pin = MKPointAnnotation(); pin.title = live ? "Last recorded fix" : "Selected sample"; map.addAnnotation(pin); c.pin = pin }
             c.pin?.coordinate = pos.coordinate
             if live && (requested || (newData && c.follow)) {
                 let camera = MKMapCamera(lookingAtCenter: pos.coordinate, fromDistance: 850, pitch: look == .perspective ? 50 : 0, heading: headingUp ? (pos.course ?? 0) : 0)
@@ -100,6 +108,7 @@ struct RouteMap: UIViewRepresentable {
         var look: MapLook?
         var metric: TraceColor?
         var pin: MKPointAnnotation?
+        var tail: [MKPolyline] = []
         var follow = true
         func mapView(_ map: MKMapView, regionWillChangeAnimated animated: Bool) {
             let gestures = map.subviews.flatMap { $0.gestureRecognizers ?? [] }

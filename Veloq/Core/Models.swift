@@ -54,7 +54,7 @@ struct Drive: Codable, Identifiable, Hashable {
         if let v = p.speed { peak = max(peak ?? 0, v) }
         if let a = p.acceleration { hardestBrake = max(hardestBrake ?? 0, max(0, -a)) }
         if p.segment != segment { elevationAnchor = nil }
-        if let h = p.altitude {
+        if let h = p.altitude, (p.speed ?? 0) >= 1.2 {
             if let base = elevationAnchor {
                 if abs(h - base) >= 5 { climb += max(0, h - base); elevationAnchor = h }
             } else { elevationAnchor = h }

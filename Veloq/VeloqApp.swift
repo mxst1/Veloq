@@ -6,7 +6,8 @@ struct VeloqApp: App {
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-ui-isolated") {
-            let suite = "test." + UUID().uuidString
+            let testID = ProcessInfo.processInfo.environment["VELOQ_TEST_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
+            let suite = "test." + testID.uuidString
             _recorder = StateObject(wrappedValue: Recorder(folder: FileManager.default.temporaryDirectory.appendingPathComponent(suite), defaults: UserDefaults(suiteName: suite)!, laboratory: ProcessInfo.processInfo.arguments.contains("-ui-replay")))
             return
         }

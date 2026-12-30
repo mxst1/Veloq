@@ -69,6 +69,13 @@ struct TelemetryEngine {
         if let previous = last {
             let step = Self.meters(previous, fix)
             guard step <= 85 * dt + max(previous.accuracy, fix.horizontalAccuracy) else { return nil }
+            // A jumped coordinate can still imply a physically possible highway speed.
+            // Cross-check it against two independent receiver velocity readings.
+            if previous.source == .receiver, let prior = previous.speed, let current = speed {
+                let uncertainty = 2 * hypot(previous.accuracy, fix.horizontalAccuracy)
+                let upperTravel = max(prior, current) * dt + 2 * dt * dt + uncertainty
+                if step > upperTravel { return nil }
+            }
             if let prior = previous.speed, let current = speed, abs(current - prior) > 12 * dt + fix.speedAccuracy + 2 {
                 speed = nil
                 source = nil
@@ -77,17 +84,20 @@ struct TelemetryEngine {
         if let base = anchor, anchorTime > 0 {
             let displacement = Self.meters(base, fix)
             let noise = max(3, hypot(base.accuracy, fix.horizontalAccuracy))
-            if speed == nil && displacement > noise && anchorTime <= Self.signalTimeout {
+            if speed == nil && displacement > 2 * noise && anchorTime <= Self.signalTimeout {
                 let estimate = displacement / anchorTime
                 if estimate <= 85 { speed = estimate; source = .position }
             }
-            if let v = speed, v >= 1.2 {
+            if let v = speed, v >= 1.2 || (last?.speed ?? 0) >= 1.2 {
                 // Receiver velocity confirms motion even when a 1 Hz step is inside the error circle.
                 // Accumulate the chord only after it clears that circle, to limit distance inflation.
                 if displacement >= noise && displacement <= 85 * anchorTime {
                     distance = displacement
                 }
-                if last?.speed.map({ $0 >= 1.2 }) == true { movingSeconds = dt }
+                if let prior = last?.speed, (prior >= 1.2) != (v >= 1.2) {
+                    // Interpolate the crossing of the stationary band on starts and stops.
+                    movingSeconds = dt * min(1, (max(prior, v) - 1.2) / abs(v - prior))
+                } else { movingSeconds = dt }
             }
         }
         if let v = speed, v < 1.2 { speed = 0 }
@@ -113,7 +123,11 @@ struct TelemetryEngine {
                 }
             }
         }
-        let point = TrackPoint(time: fix.time, latitude: fix.latitude, longitude: fix.longitude,
+        // Keep repeated stationary fixes at the parked position. Raw jitter should
+        // neither draw a zigzag on the map nor advance the odometer.
+        let parked = speed == 0 && last?.speed == 0
+        let point = TrackPoint(time: fix.time, latitude: parked ? last!.latitude : fix.latitude,
+                               longitude: parked ? last!.longitude : fix.longitude,
                                accuracy: fix.horizontalAccuracy, segment: segment, speed: speed, source: source,
                                altitude: altitude, course: heading, acceleration: acceleration, lateralG: lateral,
                                distance: distance, movingSeconds: movingSeconds)

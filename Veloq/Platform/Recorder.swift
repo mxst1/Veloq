@@ -13,6 +13,7 @@ final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var message: String?
     @Published var denied = false
     @Published var waiting = false
+    @Published private(set) var reducedAccuracy = false
     @Published private(set) var recovered = false
     @Published private(set) var storeReady = false
     private let defaults: UserDefaults
@@ -112,6 +113,7 @@ final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        reducedAccuracy = manager.accuracyAuthorization == .reducedAccuracy
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             if pendingStart { pendingStart = false; waiting = false; begin() }
@@ -146,6 +148,7 @@ final class Recorder: NSObject, ObservableObject, CLLocationManagerDelegate {
         }
         #endif
         location.allowsBackgroundLocationUpdates = true
+        reducedAccuracy = location.accuracyAuthorization == .reducedAccuracy
         location.showsBackgroundLocationIndicator = true
         location.startUpdatingLocation()
         if motion.isDeviceMotionAvailable {

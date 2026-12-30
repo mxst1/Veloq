@@ -59,6 +59,8 @@ struct Cockpit: View {
     @State private var endConfirmation = false
     @State private var recenter = 0
     @State private var showingSettings = false
+    @Environment(\.openURL) private var openURL
+    private var moving: Bool { app.current?.state == .recording && (app.indicatedSpeed ?? 0) >= 3 }
 
     var body: some View {
         ScrollView {
@@ -66,7 +68,7 @@ struct Cockpit: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Caption("Drive console").foregroundStyle(p.muted)
-                        Text(app.current?.vehicleName.nonempty ?? app.vehicle?.name ?? "Open drive").font(.title2.bold())
+                        Text((app.current.map { $0.vehicleName.nonempty ?? "Open drive" }) ?? app.vehicle?.name ?? "Open drive").font(.title2.bold())
                     }
                     Spacer()
                     if app.current == nil {
@@ -96,6 +98,11 @@ struct Cockpit: View {
                     PrimaryAction(title: app.waiting ? "Waiting for permission" : "Start recording", icon: "record.circle", action: app.startOrResume)
                         .disabled(app.waiting || !app.storeReady)
                 } else {
+                    if app.reducedAccuracy {
+                        Button("Enable Precise Location in Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                        }.font(.callout)
+                    }
                     if app.recovered {
                         Label("Recovered at the last saved sample. Resume or save this drive.", systemImage: "arrow.counterclockwise")
                             .font(.callout).foregroundStyle(p.muted)
@@ -118,6 +125,7 @@ struct Cockpit: View {
                 }
             }.padding(18)
         }.background(p.paper).navigationTitle("Drive").toolbar(.hidden, for: .navigationBar)
+            .toolbar(moving ? .hidden : .visible, for: .tabBar)
             .sheet(isPresented: $showingSettings) { SettingsView() }
             .confirmationDialog("Save this drive to history?", isPresented: $endConfirmation, titleVisibility: .visible) {
                 Button("Save and end drive", action: app.end)

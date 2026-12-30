@@ -64,6 +64,7 @@ struct SettingsView: View {
     }
     func choice<T>(_ title: String, _ value: Binding<T>) -> some View where T: RawRepresentable & CaseIterable & Hashable, T.RawValue == String {
         Picker(title, selection: value) { ForEach(Array(T.allCases), id: \.self) { Text($0.rawValue).tag($0) } }
+            .pickerStyle(.menu).accessibilityIdentifier(title)
     }
 }
 struct WidgetEditor: View {
