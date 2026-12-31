@@ -10,10 +10,15 @@ jobs:
       - run: swift test
       - name: Private service integration tests
         run: python3 -m unittest discover -s server -v
-      - name: Check native sources against the simulator SDK
+      - name: Build the app with its pinned native mapping dependency
         run: |
-          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-          git ls-files -z 'Veloq/*.swift' | xargs -0 xcrun swiftc -typecheck -parse-as-library -D DEBUG -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$sdk"
+          set -euo pipefail
+          export VELOQ_PACKAGE_DIR="$RUNNER_TEMP/veloq-source-packages"
+          bash scripts/resolve-ios-packages.sh
+          xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -clonedSourcePackagesDirPath "$VELOQ_PACKAGE_DIR" -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO build
   iphone:
     runs-on: macos-15
     timeout-minutes: 30

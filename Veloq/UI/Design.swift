@@ -1,29 +1,5 @@
 import SwiftUI
 
-enum Theme: String, Codable, CaseIterable { case apex = "Apex", pure = "Pure", pulse = "Pulse" }
-enum DialStyle: String, Codable, CaseIterable { case arc = "Arc", digital = "Digital", rail = "Horizontal" }
-enum MapLook: String, Codable, CaseIterable { case standard = "Standard", dark = "Dark", satellite = "Satellite", perspective = "Perspective", simple = "Simplified" }
-enum TintChoice: String, Codable, CaseIterable { case theme = "Theme default", vermilion = "Orange", mint = "Mint", blue = "Blue" }
-enum Instrument: String, Codable, CaseIterable {
-    case distance = "Distance", elapsed = "Elapsed", mean = "Moving average", peak = "Peak speed", heading = "Heading",
-         altitude = "Elevation", climb = "Ascent", acceleration = "Acceleration", brake = "Braking", lateral = "Lateral G"
-}
-struct Preferences: Codable {
-    var onboarded = false
-    var units = UnitSystem.metric
-    var theme = Theme.apex
-    var tint = TintChoice.theme
-    var dial = DialStyle.arc
-    var widgets: [Instrument] = [.distance, .elapsed, .mean, .altitude]
-    var map = MapLook.standard
-    // Optional so existing cockpit.v1 records decode without resetting the dashboard.
-    var mapDistance: MapFollowDistance?
-    var boldRoute: Bool?
-    var headingUp = false
-    var haptics = true
-    var animations = true
-    var activeVehicle: UUID?
-}
 struct Palette {
     var theme: Theme
     var tint: TintChoice

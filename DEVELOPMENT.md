@@ -1,6 +1,8 @@
 # Working on Veloq
 
-Use a Mac with Xcode 16 or later and an installed iPhone simulator runtime. The app targets iOS 17 and uses Apple frameworks and the system SQLite library. The Xcode project is checked in. It has no package download or project generation step.
+Use a Mac with Xcode 16 or later and an installed iPhone simulator runtime. The app targets iOS 17 and uses Apple frameworks, the system SQLite library, and MapLibre Native for its optional custom map renderer. The Xcode project is checked in. No project generation is required. The first native build needs network access to resolve the official MapLibre 7.2.0 binary package (approximately 167 MB, including simulator and device slices). `bash scripts/resolve-ios-packages.sh` verifies the checked-in package pin and upstream binary checksum. Standalone `swift test` for VeloqCore does not download the iPhone map SDK.
+
+MapLibre itself is a BSD-2-Clause library, not a map tile subscription. The SDK's original redistribution notice is at `Veloq/Resources/MapLibre-LICENSE.txt` and is bundled in the app. See the [pinned immutable release](https://github.com/maplibre/maplibre-gl-native-distribution/releases/tag/7.2.0). The SDK's device slice requires iOS 15.5, below Veloq's iOS 17 deployment target. Map tiles and basemap attribution have separate terms; retain visible provider/data credit and do not assume that the SDK license authorizes a particular tile service.
 
 1. Open `Veloq.xcodeproj`, select **Veloq**, choose an iPhone, and run.
 2. For an iPhone connected to the Mac, select your development team under Signing & Capabilities. Choose an available bundle identifier if your team needs one. Enable Developer Mode on the phone and run from Xcode.

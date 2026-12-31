@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 xcodebuild -version
+export VELOQ_PACKAGE_DIR="${VELOQ_PACKAGE_DIR:-$PWD/build/SourcePackages}"
+bash scripts/resolve-ios-packages.sh
+export VELOQ_PACKAGES_RESOLVED=1
 if [[ "${1:-compact}" == compact ]]; then
     bash scripts/check-carplay.sh
     python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -28,7 +31,8 @@ cleanup() {
 }
 trap cleanup EXIT
 destination="id=$device,arch=$(uname -m)"
-xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -configuration Release -destination "$destination" build CODE_SIGNING_ALLOWED=NO
+xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -configuration Release -destination "$destination" \
+    -clonedSourcePackagesDirPath "$VELOQ_PACKAGE_DIR" -disableAutomaticPackageResolution build CODE_SIGNING_ALLOWED=NO
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl bootstatus "$device" -b
 # Run UI automation first. The mandatory native receiver integration runs
@@ -38,7 +42,9 @@ mkdir -p build
 result="build/DriveFlow-$(date +%s).xcresult"
 derived="build/DerivedData-$device"
 status=0
-xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -destination "$destination" -derivedDataPath "$derived" -parallel-testing-enabled NO -resultBundlePath "$result" test CODE_SIGNING_ALLOWED=NO COPY_PHASE_STRIP=NO || status=$?
+xcodebuild -quiet -project Veloq.xcodeproj -scheme Veloq -destination "$destination" -derivedDataPath "$derived" \
+    -clonedSourcePackagesDirPath "$VELOQ_PACKAGE_DIR" -disableAutomaticPackageResolution \
+    -parallel-testing-enabled NO -resultBundlePath "$result" test CODE_SIGNING_ALLOWED=NO COPY_PHASE_STRIP=NO || status=$?
 if [[ -d "$result" ]]; then
     xcrun xcresulttool export attachments --path "$result" --output-path build/screens
     xcrun xcresulttool get test-results summary --path "$result" > build/summary.json

@@ -87,9 +87,9 @@ struct Welcome: View {
     @State private var firstVehicle = ""
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Brand().padding(.top, 18)
-                Spacer(minLength: 18)
+            VStack(alignment: .leading, spacing: 18) {
+                Brand().padding(.top, 12)
+                Spacer(minLength: 10)
                 Text("Your drive,\nin detail.").font(.system(size: 46, weight: .heavy)).tracking(-2).accessibilityAddTraits(.isHeader)
                 Text("Record your route and instruments on this iPhone. Veloq asks for precise location when you start a drive and keeps recording with the screen locked.")
                     .font(.body).foregroundStyle(p.muted)
@@ -104,16 +104,34 @@ struct Welcome: View {
                     Picker("Theme", selection: $app.prefs.theme) { ForEach(Theme.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                 }
                 VStack(alignment: .leading, spacing: 10) {
+                    Caption("Map appearance")
+                    MapAppearancePicker(look: $app.prefs.map, title: "Map", identifier: "welcome-map-appearance")
+                }
+                VStack(alignment: .leading, spacing: 10) {
                     Caption("First vehicle · optional")
                     TextField("Vehicle nickname", text: $firstVehicle).textFieldStyle(.roundedBorder)
                 }
             }.padding(24)
         }.safeAreaInset(edge: .bottom) {
-            PrimaryAction(title: "Open dashboard", icon: "steeringwheel") {
-                if let name = firstVehicle.trimmingCharacters(in: .whitespacesAndNewlines).nonempty {
-                    guard app.saveVehicle(Vehicle(nickname: name)) else { return }
+            VStack(alignment: .leading, spacing: 9) {
+                if app.prefs.map.isCustom {
+                    Text("\(app.prefs.map.label) uses OpenFreeMap. Continue to allow tile requests for the area you view. Saved routes aren't uploaded.")
+                        .font(.footnote).foregroundStyle(p.muted)
+                    Button("Use Apple Maps instead") { app.prefs.selectMap(.standard) }
+                        .font(.footnote.weight(.semibold))
+                } else {
+                    Text("You chose Apple Maps. You can change your map in Settings.")
+                        .font(.footnote).foregroundStyle(p.muted)
                 }
-                app.prefs.onboarded = true
+                PrimaryAction(title: "Open dashboard", icon: "steeringwheel") {
+                    if let name = firstVehicle.trimmingCharacters(in: .whitespacesAndNewlines).nonempty {
+                        guard app.saveVehicle(Vehicle(nickname: name)) else { return }
+                    }
+                    // Continuing through the visible provider disclosure is the
+                    // initial opt-in. A preselected style alone isn't consent.
+                    app.prefs.externalMapTilesAllowed = app.prefs.map.isCustom
+                    app.prefs.onboarded = true
+                }
             }.padding(.horizontal, 24).padding(.vertical, 10).background(p.paper)
         }.frame(maxWidth: .infinity).background(p.paper).foregroundStyle(p.ink)
     }

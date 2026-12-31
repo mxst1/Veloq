@@ -11,12 +11,20 @@ final class DriveFlowTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+    private func openAppleDashboard(_ app: XCUIApplication) {
+        // Keep these existing flows on Apple Maps. Only the dedicated
+        // custom-map UI test uses MapLibre's deterministic local fixture.
+        let apple = app.buttons["Use Apple Maps instead"]
+        XCTAssertTrue(apple.waitForExistence(timeout: 8))
+        apple.tap()
+        app.buttons["Open dashboard"].tap()
+    }
     func testDriveAndInspectHistory() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-isolated", "-ui-replay"]
         app.launch()
         shot("01-welcome")
-        app.buttons["Open dashboard"].tap()
+        openAppleDashboard(app)
         shot("02-home")
         app.buttons["Start drive"].tap()
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
@@ -70,7 +78,7 @@ final class DriveFlowTests: XCTestCase {
         app.launchArguments = ["-ui-isolated", "-ui-replay"]
         app.launchEnvironment["VELOQ_TEST_ID"] = UUID().uuidString
         app.launch()
-        app.buttons["Open dashboard"].tap()
+        openAppleDashboard(app)
         app.buttons["Start drive"].tap()
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 8))
         XCUIDevice.shared.press(.home)
@@ -89,9 +97,17 @@ final class DriveFlowTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-isolated", "-AppleInterfaceStyle", "Light"]
         app.launch()
-        app.buttons["Pure"].tap()
-        app.buttons["Imperial"].tap()
-        app.buttons["Open dashboard"].tap()
+        // Keep onboarding controls reachable on compact phones even with the
+        // persistent map provider disclosure above Open dashboard.
+        let imperial = app.buttons["Imperial"]
+        for _ in 0..<4 where !imperial.isHittable { app.swipeUp() }
+        XCTAssertTrue(imperial.isHittable)
+        imperial.tap()
+        let pure = app.buttons["Pure"]
+        for _ in 0..<4 where !pure.isHittable { app.swipeUp() }
+        XCTAssertTrue(pure.isHittable)
+        pure.tap()
+        openAppleDashboard(app)
         shot("06-pure-dashboard")
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
@@ -120,7 +136,7 @@ final class DriveFlowTests: XCTestCase {
         app.launchArguments = ["-ui-isolated"]
         app.launchEnvironment["VELOQ_TEST_ID"] = UUID().uuidString
         app.launch()
-        app.buttons["Open dashboard"].tap()
+        openAppleDashboard(app)
         app.buttons["Start drive"].tap()
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let deny = system.alerts.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Allow' AND label BEGINSWITH[c] 'Don'")).firstMatch

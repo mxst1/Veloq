@@ -24,7 +24,13 @@ struct SettingsView: View {
                     }
                     NavigationLink("Telemetry widgets") { WidgetEditor() }
                 }
-                Section("Map") { choice("Appearance", $app.prefs.map); Toggle("Heading up", isOn: $app.prefs.headingUp); MapPreferencesControls() }
+                Section {
+                    MapPreferencesControls()
+                } header: {
+                    Text("Map")
+                } footer: {
+                    Text("Choose an Apple appearance to use Apple Maps instead. Route accent changes the live track; history keeps its measurement colors.")
+                }
                 Section("Feedback") {
                     Toggle("Selection haptics", isOn: $app.prefs.haptics)
                     Toggle("Interface animations", isOn: $app.prefs.animations)

@@ -8,6 +8,8 @@ The Apex dashboard pairs a carbon dial with a crimson index. Prefer a quieter pa
 
 The speedometer reads GPS velocity when the receiver gives a usable accuracy estimate. It shows a dash when it cannot support a reading. A tunnel or a pause leaves a break in the route. In History you can inspect individual samples, switch the map between speed, elevation, acceleration and braking, or export a route as GPX or CSV.
 
+Choose Midnight (the default look), minimal black-and-white Mono, or purple Pulse for the map. These Veloq styles use native MapLibre rendering with OpenFreeMap/OpenStreetMap data, once you confirm that provider. Customize the live route accent and line weight separately from the instruments. History's measurement colors stay meaningful. The original Apple Maps appearances remain available, and previous Apple choices survive upgrades. Selecting an Apple appearance or disabling OpenFreeMap stops custom tile requests; Apple Maps is also the fallback when the custom map cannot be shown. Map services need network access for uncached detail; your recording and saved trip measurements do not.
+
 Each car has its own log. A nickname is enough to get started. Add the year, drivetrain, modifications and a photo whenever you like.
 
 ## More than the logbook
@@ -18,7 +20,7 @@ Social is optional. Run the private development service in `server/` to try acco
 
 ## Run it
 
-Open `Veloq.xcodeproj` in Xcode 16 or later, choose the Veloq scheme and an iPhone running iOS 17 or later. The simulator can run the interface. For real telemetry, select your signing team and run on your iPhone.
+Open `Veloq.xcodeproj` in Xcode 16 or later, choose the Veloq scheme and an iPhone running iOS 17 or later. The first native build resolves the pinned MapLibre iOS 7.2.0 package (roughly 167 MB including device and simulator slices); no map API key is required. The simulator can run the interface. For real telemetry, select your signing team and run on your iPhone.
 
 Run `swift test` on macOS for the sensor filter and SQLite logbook. Run `bash scripts/ios-check.sh` for the simulator checks. Debug builds include a replay lab under Settings that writes to a separate temporary database.
 

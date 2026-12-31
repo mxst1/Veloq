@@ -1,21 +1,17 @@
 import SwiftUI
 import MapKit
 
-enum TraceColor: String, CaseIterable {
-    case speed = "Speed", elevation = "Elevation", acceleration = "Acceleration", braking = "Braking"
-    func value(_ p: TrackPoint) -> Double? {
-        switch self {
-        case .speed: return p.speed
-        case .elevation: return p.altitude
-        case .acceleration: return p.acceleration
-        case .braking: return p.acceleration.map { max(0, -$0) }
-        }
-    }
-}
 extension TrackPoint {
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
-struct RouteMap: UIViewRepresentable {
+extension UIColor {
+    static func veloqMap(_ hex: UInt32) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 255) / 255,
+                green: CGFloat((hex >> 8) & 255) / 255,
+                blue: CGFloat(hex & 255) / 255, alpha: 1)
+    }
+}
+struct AppleRouteMap: UIViewRepresentable {
     @EnvironmentObject private var recorder: Recorder
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.colorSchemeContrast) private var contrast
@@ -36,6 +32,8 @@ struct RouteMap: UIViewRepresentable {
         let view = MKMapView()
         view.delegate = context.coordinator
         view.showsCompass = true
+        view.showsUserLocation = false
+        view.accessibilityIdentifier = "apple-map-native"
         return view
     }
     func updateUIView(_ map: MKMapView, context: Context) {
@@ -61,9 +59,11 @@ struct RouteMap: UIViewRepresentable {
         }
         // Repaint existing lines without refetching or resegmentation of a long drive.
         let bold = (recorder.prefs.boldRoute ?? false) || contrast == .increased
-        if bold != c.bold || differentiateWithoutColor != c.differentiate {
+        let accent = CustomMapPalette.accent(recorder.prefs.map, recorder.prefs.routeAccent)
+        if bold != c.bold || differentiateWithoutColor != c.differentiate || accent != c.accent {
             c.bold = bold
             c.differentiate = differentiateWithoutColor
+            c.accent = accent
             for case let line as MKPolyline in map.overlays {
                 if let renderer = map.renderer(for: line) as? MKPolylineRenderer {
                     c.style(renderer, band: line.title)
@@ -102,7 +102,7 @@ struct RouteMap: UIViewRepresentable {
                 for i in lower..<points.count {
                     let a = points[i-1], b = points[i]
                     if a.segment != b.segment { flush(); coords = []; band = -2; continue }
-                    let next = live ? 2 : Self.band(metric.value(b), metric: metric)
+                    let next = live ? 2 : metric.band(b)
                     if next != band || coords.isEmpty || (live && (i - 1).isMultiple(of: 64)) {
                         flush(); coords = [a.coordinate]; band = next
                     }
@@ -153,12 +153,6 @@ struct RouteMap: UIViewRepresentable {
             }
         }
     }
-    static func band(_ value: Double?, metric: TraceColor) -> Int {
-        guard let value else { return -1 }
-        let cuts: [Double]
-        switch metric { case .speed: cuts = [5, 15]; case .elevation: cuts = [100, 500]; case .acceleration: cuts = [-0.5, 0.5]; case .braking: cuts = [0.3, 1.5] }
-        return value < cuts[0] ? 0 : value < cuts[1] ? 1 : 2
-    }
     final class Coordinator: NSObject, MKMapViewDelegate {
         var count = 0, centerToken = 0
         var first: Date?
@@ -166,6 +160,7 @@ struct RouteMap: UIViewRepresentable {
         var distance: MapFollowDistance?
         var headingUp = false
         var bold = false
+        var accent: UInt32 = 0xFF375F
         var differentiate = false
         var metric: TraceColor?
         var pin: MKPointAnnotation?
@@ -192,7 +187,7 @@ struct RouteMap: UIViewRepresentable {
             let symbol = directional ? "location.north.circle.fill" : "circle.inset.filled"
             let size: CGFloat = live ? 25 : 14
             let config = UIImage.SymbolConfiguration(pointSize: size, weight: .bold)
-                .applying(UIImage.SymbolConfiguration(paletteColors: [.white, .systemPink]))
+                .applying(UIImage.SymbolConfiguration(paletteColors: [.white, .veloqMap(accent)]))
             view.image = UIImage(systemName: symbol, withConfiguration: config)
             view.transform = directional ? CGAffineTransform(rotationAngle: ((course ?? 0) - map.camera.heading) * .pi / 180) : .identity
         }
@@ -212,7 +207,7 @@ struct RouteMap: UIViewRepresentable {
             switch band {
             case "0": r.strokeColor = .systemTeal
             case "1": r.strokeColor = .systemOrange
-            case "2": r.strokeColor = .systemPink
+            case "2": r.strokeColor = live ? .veloqMap(accent) : .systemPink
             default: r.strokeColor = .systemGray; r.lineDashPattern = [3, 5]
             }
             let base: CGFloat = bold ? 7 : 4
