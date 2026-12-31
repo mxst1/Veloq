@@ -13,6 +13,8 @@ import Foundation
     @Published private(set) var sharing = false
     @Published private(set) var connected = false
     @Published private(set) var hasSession = false
+    @Published private(set) var needsProfile = false
+    @Published private(set) var authNote: String?
     @Published var message: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var summaries: [String:SocialSummary] = [:]
@@ -22,6 +24,7 @@ import Foundation
     @Published private(set) var garageLoaded = false
     let isolated: Bool
     let fixture: Bool
+    let hostedFixture: Bool
     private let configured: URL?
     private let storeKey = "social.origin.v1"
     private var api: SocialTransport?
@@ -51,15 +54,20 @@ import Foundation
         isolated = isTest
         #if DEBUG
         fixture = args.contains("-ui-isolated") && args.contains("-ui-crew-fixture") && !args.contains("-ui-replay")
+        hostedFixture = args.contains("-ui-isolated") && args.contains("-ui-hosted-auth-fixture") && !args.contains("-ui-replay")
         #else
         fixture = false
+        hostedFixture = false
         #endif
+        let hosted = SocialHostedConfig(url:Bundle.main.object(forInfoDictionaryKey:"VeloqSupabaseURL") as? String ?? "",
+            key:Bundle.main.object(forInfoDictionaryKey:"VeloqSupabasePublishableKey") as? String ?? "")
         let declared = Bundle.main.object(forInfoDictionaryKey: "VeloqServiceURL") as? String
         let baked = declared.flatMap { SocialEndpoint.origin($0, allowLocalHTTP: Self.localHTTP) }
-        configured = baked
-        let chosen = isTest ? nil : baked ?? UserDefaults.standard.string(forKey: storeKey).flatMap { SocialEndpoint.origin($0, allowLocalHTTP: Self.localHTTP) }
+        let configuredOrigin = hosted?.origin ?? baked
+        configured = configuredOrigin
+        let chosen = isTest ? nil : configuredOrigin ?? UserDefaults.standard.string(forKey: storeKey).flatMap { SocialEndpoint.origin($0, allowLocalHTTP: Self.localHTTP) }
         origin = chosen
-        api = chosen.map { SocialTransport($0) }
+        api = chosen.map { SocialTransport($0,hosted:hosted) }
         #if DEBUG
         if fixture {
             // Network-isolated preview of a signed-in crew. No keychain,
@@ -74,8 +82,12 @@ import Foundation
                 members:[SocialMember(user:me,sharing:false,location:nil),SocialMember(user:friend,sharing:false,location:nil)])
             lastSync = Date()
         }
+        if hostedFixture && args.contains("-ui-hosted-profile-fixture") {
+            hasSession = true; needsProfile = true; connected = true
+        }
         #endif
     }
+    var managedAuth: Bool { api?.managedAuth == true || hostedFixture }
     var sharingRequested: Bool { sharing || pendingEnable != nil }
     var sharingCanStart: Bool { !busy && pendingStop == nil && !sharingRequested }
     var canChangeServer: Bool { configured == nil && !hasSession && user == nil && !isolated }
@@ -109,7 +121,8 @@ import Foundation
         } else if driveID != nil { stopSharing() }
     }
     private func clearSession() {
-        token = nil; hasSession = false; user = nil; friends = .init(); party = nil; preview = nil
+        token = nil; hasSession = false; user = nil; needsProfile = false; authNote = nil
+        friends = .init(); party = nil; preview = nil
         connected = false; sharing = false; shareNote = nil; pendingEnable = nil; pendingStop = nil; driveID = nil
         shareSince = nil; lastPublished = nil; lastSync = nil
         summaries = [:]; vaultLoaded = false
@@ -121,21 +134,24 @@ import Foundation
         pendingEnable = nil; pendingStop = nil; consentID += 1
     }
     private func restoreIfNeeded() {
-        guard !loadAttempted, !isolated, let origin else { return }
+        guard !loadAttempted, !isolated, let origin, let api else { return }
         do {
-            token = try SocialKeychain.read(origin); hasSession = token != nil; loadAttempted = true
+            if api.managedAuth { token = try api.restoreManagedSession() }
+            else { token = try SocialKeychain.read(origin) }
+            hasSession = token != nil; loadAttempted = true
         } catch { message = error.localizedDescription }
     }
     private func fail(_ error: Error, token used: String? = nil) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
         if case let SocialError.http(s, _) = error, s == 401, let used, token == used {
-            if let origin { try? SocialKeychain.delete(origin) }
+            if api?.managedAuth == true { try? api?.forgetManagedSession() }
+            else if let origin { try? SocialKeychain.delete(origin) }
             clearSession(); loadAttempted = true
         }
         message = error.localizedDescription
     }
     func signIn(handle: String, password: String, displayName: String?) async {
-        guard !isolated, !busy, let api, let origin else { return }
+        guard !isolated, !busy, let api, !api.managedAuth, let origin else { return }
         busy = true; defer { busy = false }
         let h = handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var json = ["handle":h, "password":password]
@@ -153,12 +169,59 @@ import Foundation
             await refresh(forceFriends: true)
         } catch { fail(error) }
     }
+    func managedSignIn(email: String,password: String,register: Bool) async {
+        guard !isolated, !busy, !hasSession, let api, api.managedAuth else { return }
+        busy = true; defer { busy = false }
+        authNote = nil
+        do {
+            guard let identity = try await api.managedSignIn(email:email,password:password,register:register) else {
+                authNote = "Check your email for a confirmation link. After confirming, return to Veloq and sign in. If you already have an account, sign in instead."
+                return
+            }
+            token = identity; hasSession = true; loadAttempted = true; stateRevision += 1
+            await fetchManagedProfile(api:api,identity:identity)
+        } catch { fail(error) }
+    }
+    private func fetchManagedProfile(api: SocialTransport,identity: String) async {
+        do {
+            let me: SocialUser = try await api.request("GET",["me"],token:identity)
+            guard token == identity else { return }
+            user = me; needsProfile = false; connected = true; stateRevision += 1
+            await refresh(forceFriends:true)
+        } catch SocialError.http(404, _) {
+            guard token == identity else { return }
+            needsProfile = true; connected = true; authNote = nil
+        } catch { fail(error,token:identity) }
+    }
+    func setupProfile(handle: String,displayName: String) async {
+        guard !busy, needsProfile, managedAuth, let api, let identity = token else { return }
+        let cleanHandle = handle.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        let cleanName = displayName.trimmingCharacters(in:.whitespacesAndNewlines)
+        busy = true; defer { busy = false }
+        do {
+            let me: SocialUser = try await api.request("POST",["profile"],token:identity,json:["handle":cleanHandle,"displayName":cleanName])
+            guard token == identity else { return }
+            user = me; needsProfile = false; connected = true; stateRevision += 1
+            await refresh(forceFriends:true)
+        } catch { fail(error,token:identity) }
+    }
     /// On an offline sign-out, forget the bearer locally regardless. The UI reports if remote revocation failed.
     func signOut() async {
         guard !busy, let api, let origin else { return }
         busy = true; defer { busy = false }
         let old = token
         stopSharing()
+        if api.managedAuth {
+            do {
+                try await api.managedSignOut {
+                    clearSession(); pendingCode = ""; loadAttempted = true
+                }
+            } catch {
+                if hasSession { fail(error); return }
+                message = "Signed out on this iPhone. Server sign-out couldn't be confirmed. The last shared pin expires automatically."
+            }
+            return
+        }
         do { try SocialKeychain.delete(origin) } catch { fail(error); return }
         clearSession(); pendingCode = ""; loadAttempted = true
         guard let old else { return }
@@ -172,8 +235,11 @@ import Foundation
         guard !busy, let api, let token, let origin else { return }
         busy = true; defer { busy = false }; stopSharing()
         do {
-            let _: SocialAck = try await api.request("DELETE", ["me"], token: token, json: ["password":password])
-            clearSession(); loadAttempted = true; pendingCode = ""; try SocialKeychain.delete(origin)
+            if api.managedAuth { try await api.managedDeleteAccount(identity:token,password:password) }
+            else { let _: SocialAck = try await api.request("DELETE",["me"],token:token,json:["password":password]) }
+            clearSession(); loadAttempted = true; pendingCode = ""
+            if api.managedAuth { try api.forgetManagedSession() }
+            else { try SocialKeychain.delete(origin) }
             message = "Account deleted. Drives stored on this iPhone were not removed."
         } catch { fail(error) }
     }
@@ -385,6 +451,7 @@ import Foundation
         guard !isolated, visible || sharing, foreground, let api else { return }
         restoreIfNeeded()
         guard let token, !busySync else { return }
+        if needsProfile { return }
         busySync = true; defer { busySync = false }
         let rev = stateRevision
         do {
@@ -412,6 +479,7 @@ import Foundation
             guard rev == stateRevision, self.token == token else { return }
             if (error as? URLError)?.code == .cancelled || error is CancellationError { return }
             connected = false
+            if api.managedAuth, user == nil, case SocialError.http(404, _) = error { needsProfile = true; connected = true; return }
             if case let SocialError.http(s, _) = error, s == 401 { fail(error, token:token) }
         }
     }

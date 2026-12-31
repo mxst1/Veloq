@@ -26,6 +26,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Build ordinary Release for an actual iPhone
         shell: bash
+        # Public client configuration only; never an elevated server key.
+        env:
+          VELOQ_SUPABASE_URL: 'https://qazhkscoansougtbhulx.supabase.co'
+          VELOQ_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_eSqlarr-A8_cRjp4gPCjBg_xgFJbLEO'
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -39,7 +43,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS= OTHER_SWIFT_FLAGS= ENABLE_DEBUG_DYLIB=NO \
+            "VELOQ_SUPABASE_URL=$VELOQ_SUPABASE_URL" \
+            "VELOQ_SUPABASE_PUBLISHABLE_KEY=$VELOQ_SUPABASE_PUBLISHABLE_KEY" \
             build
+          plist="$RUNNER_TEMP/veloq-device/Build/Products/Release-iphoneos/Veloq.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :VeloqSupabaseURL' "$plist")" = "$VELOQ_SUPABASE_URL"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :VeloqSupabasePublishableKey' "$plist")" = "$VELOQ_SUPABASE_PUBLISHABLE_KEY"
       - name: Package and verify the unsigned IPA
         shell: bash
         run: |

@@ -134,3 +134,22 @@ enum SocialEndpoint {
     }
 }
 
+/// Only a hosted Supabase project origin and its public publishable key may be
+/// built into the app. Neither service secrets nor arbitrary hosts are accepted.
+struct SocialHostedConfig: Equatable {
+    let origin: URL
+    let publishableKey: String
+
+    init?(url: String, key: String) {
+        guard let origin = SocialEndpoint.origin(url,allowLocalHTTP:false),
+              origin.port == nil, let host = origin.host,
+              host.hasSuffix(".supabase.co"),
+              host.split(separator:".").count == 3,
+              let project = host.split(separator:".").first, !project.isEmpty,
+              project.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }),
+              key.hasPrefix("sb_publishable_"), (24...512).contains(key.utf8.count),
+              key.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        self.origin = origin; publishableKey = key
+    }
+}
+

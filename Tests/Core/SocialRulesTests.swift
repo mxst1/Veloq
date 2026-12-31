@@ -26,6 +26,19 @@ final class SocialRulesTests: XCTestCase {
         }
         XCTAssertNil(SocialEndpoint.origin("http://localhost:8765",allowLocalHTTP:false))
     }
+    func testHostedConfigurationAllowsOnlySupabaseHTTPSAndPublicKey() throws {
+        let testKey = "sb_publishable_fixture_key-not-real"
+        let valid = try XCTUnwrap(SocialHostedConfig(url:"https://fixture-test.supabase.co",key:testKey))
+        XCTAssertEqual(valid.origin.absoluteString,"https://fixture-test.supabase.co")
+        for url in ["http://fixture-test.supabase.co", "https://fixture-test.supabase.co:1234", "https://fixture-test.supabase.co/rest/v1",
+                    "https://fixture-test.supabase.co.other.example", "https://supabase.co", "https://a.b.supabase.co",
+                    "https://fixture-test.supabase.co?key=x", "https://user@fixture-test.supabase.co", "https://unrelated.example"] {
+            XCTAssertNil(SocialHostedConfig(url:url,key:testKey),url)
+        }
+        for key in ["", "sb_secret_do-not-ship", "eyJlegacy.jwt.role", "sb_publishable_", "sb_publishable_fixture key with spaces", "$(VELOQ_SUPABASE_PUBLISHABLE_KEY)"] {
+            XCTAssertNil(SocialHostedConfig(url:valid.origin.absoluteString,key:key))
+        }
+    }
     func testOldAndFuturePositionsAreNotMapPins() {
         let now = Date(timeIntervalSince1970:1_800_000_000)
         XCTAssertTrue(SocialFix(lat:30,lon:100,at:now.timeIntervalSince1970-29).isFresh(at:now))

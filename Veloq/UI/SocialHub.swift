@@ -88,13 +88,17 @@ struct SocialHub: View {
             Text("Meet up on a private map that expires after the drive. Joining a party never turns on location sharing.")
                 .font(.subheadline).foregroundStyle(p.muted)
             Divider()
-            if social.isolated {
+            if social.isolated && !social.hostedFixture {
                 Label("Network features are off in this test session.",systemImage:"lock").font(.footnote).accessibilityIdentifier("crew-offline-test")
+            } else if social.needsProfile {
+                Text("Your email is verified. Choose a driver handle and display name to finish setting up Crew.").font(.subheadline).foregroundStyle(p.muted)
+                PrimaryAction(title:"Complete your profile",icon:"person.crop.circle.badge.checkmark") { showAuth = true }.disabled(moving)
+                Button("Sign out on this iPhone",role:.destructive) { Task { await social.signOut() } }.disabled(social.busy || moving)
             } else if social.hasSession {
                 Label("Your saved sign-in is on this iPhone. Reconnect to load your crew.",systemImage:"wifi.slash").font(.footnote)
                 Button("Retry connection") { Task { await social.refresh(forceFriends:true) } }.disabled(moving)
                 Button("Sign out on this iPhone",role:.destructive) { Task { await social.signOut() } }.disabled(social.busy || moving)
-            } else if social.origin != nil {
+            } else if social.origin != nil || social.hostedFixture {
                 PrimaryAction(title:"Sign in or create account",icon:"person.crop.circle") { showAuth = true }.disabled(moving)
             } else {
                 PrimaryAction(title:"Connect a server",icon:"network") { showServer = true }.disabled(moving)
@@ -340,24 +344,97 @@ private struct SocialAuthForm: View {
     @EnvironmentObject private var s: SocialStore
     @Environment(\.dismiss) private var dismiss
     @State private var registering = false
+    @State private var email = ""
     @State private var handle = ""
     @State private var name = ""
     @State private var password = ""
+    @State private var deleting = false
+    @State private var deletePassword = ""
+    @State private var confirmDelete = false
     var body: some View {
         NavigationStack { Form {
-            Picker("Account", selection:$registering) { Text("Sign in").tag(false); Text("Create account").tag(true) }.pickerStyle(.segmented)
-            Section("Your account") {
-                TextField("Handle",text:$handle).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
-                if registering { TextField("Display name",text:$name).textContentType(.nickname) }
-                SecureField("Password",text:$password).textContentType(registering ? .newPassword : .password)
-                if registering { Text("Handle: 3–24 letters, digits or underscores. Password: 12–128 characters.").font(.footnote) }
-            }
-            Section { Button(registering ? "Create account" : "Sign in") {
-                Task { await s.signIn(handle:handle,password:password,displayName:registering ? name : nil); if s.user != nil { password = ""; dismiss() } }
-            }.disabled(s.busy || handle.isEmpty || password.isEmpty || (registering && (name.isEmpty || password.count < 12))) }
+            if s.managedAuth && s.needsProfile { setupFields }
+            else if s.managedAuth && s.hasSession && s.user == nil {
+                Section { Text("Your sign-in is saved. Reconnect to Crew before choosing a profile.").font(.footnote)
+                    Button("Retry connection") { Task { await s.refresh(forceFriends:true); if s.user != nil { dismiss() } } }.disabled(s.busy)
+                    Button("Sign out",role:.destructive) { Task { await s.signOut(); if !s.hasSession { dismiss() } } }.disabled(s.busy)
+                }
+            } else { credentialFields }
             Text(s.origin?.absoluteString ?? "").font(.caption).foregroundStyle(.secondary)
-        }.navigationTitle("Driver account").toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
+        }.navigationTitle(s.needsProfile ? "Set up your profile" : "Driver account").toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
+        .confirmationDialog("Permanently delete your account?",isPresented:$confirmDelete,titleVisibility:.visible) {
+            Button("Delete account",role:.destructive) {
+                let reviewed = deletePassword; deletePassword = ""
+                Task { await s.deleteAccount(password:reviewed); if !s.hasSession { dismiss() } }
+            }
+            Button("Cancel",role:.cancel) {}
+        } message:{ Text("This deletes your server account, not the drives on this iPhone.") }
         .modifier(SocialSheetError()) }
+    }
+    private var handleValid: Bool {
+        let clean = handle.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        return (3...24).contains(clean.utf8.count) && clean.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }
+    }
+    private var nameValid: Bool {
+        let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
+        return !clean.isEmpty && clean.unicodeScalars.count <= 40
+    }
+    private var credentialFields: some View {
+        Group {
+            Picker("Account",selection:$registering) { Text("Sign in").tag(false); Text("Create account").tag(true) }.pickerStyle(.segmented)
+            Section("Your account") {
+                if s.managedAuth {
+                    TextField("Email",text:$email).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).textContentType(.emailAddress)
+                        .accessibilityIdentifier("crew-auth-email")
+                } else {
+                    TextField("Handle",text:$handle).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
+                    if registering { TextField("Display name",text:$name).textContentType(.nickname) }
+                }
+                SecureField("Password",text:$password).textContentType(registering ? .newPassword : .password)
+                if registering {
+                    Text(s.managedAuth ? "Use a unique password of 12 characters or more. Confirm your email before choosing a driver profile." : "Handle: 3-24 letters, digits or underscores. Password: 12-128 characters.").font(.footnote)
+                }
+            }
+            if let note = s.authNote { Section { Label(note,systemImage:"envelope.badge").font(.footnote) } }
+            Section {
+                Button(registering ? "Create account" : "Sign in") {
+                    Task {
+                        if s.managedAuth {
+                            await s.managedSignIn(email:email,password:password,register:registering)
+                            password = ""
+                            if s.authNote != nil { registering = false }
+                        } else {
+                            await s.signIn(handle:handle,password:password,displayName:registering ? name : nil)
+                            if s.user != nil { password = "" }
+                        }
+                        if s.user != nil { dismiss() }
+                    }
+                }.disabled(s.busy || password.isEmpty || (s.managedAuth ? !email.contains("@") : handle.isEmpty) || (registering && (password.count < 12 || (!s.managedAuth && !nameValid))))
+            }
+            if s.managedAuth {
+                Section { Text("Your email is for authentication only. Friends see your chosen handle and display name, not your email. Joining a group drive never turns on location sharing. Your local garage and drive log work without an account.").font(.footnote) }
+            }
+        }
+    }
+    private var setupFields: some View {
+        Group {
+            Section("Choose a driver identity") {
+                TextField("Handle",text:$handle).textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(.username)
+                    .accessibilityIdentifier("crew-profile-handle")
+                TextField("Display name",text:$name).textContentType(.nickname)
+                Text("Handle: 3–24 letters, digits or underscores. Your display name can be up to 40 characters. Both are visible to friends and people in your private party.").font(.footnote)
+                Button("Create profile") { Task { await s.setupProfile(handle:handle,displayName:name); if s.user != nil { dismiss() } } }
+                    .disabled(s.busy || !handleValid || !nameValid)
+            }
+            Section {
+                Text("Your garage cards and live location are private until you explicitly choose to share them.").font(.footnote)
+                Button("Sign out",role:.destructive) { Task { await s.signOut(); if !s.hasSession { dismiss() } } }.disabled(s.busy)
+                if deleting {
+                    SecureField("Confirm password",text:$deletePassword).textContentType(.password)
+                    Button("Delete account",role:.destructive) { confirmDelete = true }.disabled(s.busy || deletePassword.isEmpty)
+                } else { Button("Delete account…",role:.destructive) { deleting = true }.disabled(s.busy) }
+            }
+        }
     }
 }
 struct SocialSheetError: ViewModifier {

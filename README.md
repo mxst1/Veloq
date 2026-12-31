@@ -20,7 +20,7 @@ Open a saved drive for its recap and recorded-route timeline. The **Share drive 
 
 Trip options can arm one foreground, motion-triggered recording or open a private, pre-declared authorized-course session. Course review displays uncertainty ranges after recording, never live timing or road-racing comparisons.
 
-Social is optional. Crew supports accounts, friend requests, temporary group parties, explicitly opted-in live position sharing and friends-only access to vehicle labels you choose to publish. Run the private development service in `server/` and see [two-phone beta setup](SOCIAL-BETA.md). The local recorder needs no server. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
+Social is optional. Crew supports accounts, friend requests, temporary group parties, explicitly opted-in live position sharing and friends-only access to vehicle labels you choose to publish. The hosted beta uses Supabase Auth with email confirmation and the authenticated social API described in [two-phone beta setup](SOCIAL-BETA.md). The existing private Python service in `server/` is a separate self-hosted development option, with its own accounts. The local recorder needs neither. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
 
 ## Run it
 
@@ -30,7 +30,7 @@ Run `swift test` on macOS for the sensor filter and SQLite logbook. Run `bash sc
 
 ## Project status
 
-This is the local-first iPhone app plus a private development social service. Device calibration, locked-screen endurance, battery testing, native regression testing of the new features and two-phone network acceptance are still open. The optional CarPlay prototype is not enabled and requires Apple approval; no public service or Android build is included. [Roadmap](ROADMAP.md) · [Field tests](TESTING.md)
+This is the local-first iPhone app plus a managed private social beta and a separate self-hosted development service. Device calibration, locked-screen endurance, battery testing, native regression testing of the new features and two-phone network acceptance are still open. The optional CarPlay prototype is not enabled and requires Apple approval; no general-public launch or Android build is included. [Roadmap](ROADMAP.md) · [Field tests](TESTING.md)
 
 For implementation details, see the [recorder architecture](ARCHITECTURE.md), [drive assists](DRIVE-ASSISTS.md), [development notes](DEVELOPMENT.md), [privacy notes](PRIVACY.md), [private service](server/README.md) and [change log](CHANGELOG.md).
 

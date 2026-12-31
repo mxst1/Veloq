@@ -1,0 +1,43 @@
+name: Veloq Supabase schema checks
+on:
+  push:
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/supabase-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: veloq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGDATABASE: veloq_test
+      PGUSER: postgres
+      PGPASSWORD: fixture-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify disposable Postgres and apply exact social migration
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/auth_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261231065500_veloq_social.sql
+      - name: Validate RPC privacy, session auth and physical retention cleanup
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/social.sql
+      - name: Validate competing revoke and publish transactions
+        run: python3 supabase/tests/concurrency.py

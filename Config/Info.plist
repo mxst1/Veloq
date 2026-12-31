@@ -16,5 +16,7 @@
 <key>NSMotionUsageDescription</key><string>Veloq uses motion during a drive to check acceleration estimates against phone movement and, if you opt in, to detect vehicle motion while Veloq is open.</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.veloq.party</string><key>CFBundleURLSchemes</key><array><string>veloq</string></array></dict></array>
 <key>VeloqServiceURL</key><string>$(VELOQ_SERVICE_URL)</string>
+<key>VeloqSupabaseURL</key><string>$(VELOQ_SUPABASE_URL)</string>
+<key>VeloqSupabasePublishableKey</key><string>$(VELOQ_SUPABASE_PUBLISHABLE_KEY)</string>
 <key>UIBackgroundModes</key><array><string>location</string></array>
 </dict></plist>

@@ -14,6 +14,35 @@ final class SocialPrivacyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add first vehicle"].waitForExistence(timeout:8))
     }
 
+    @MainActor func testHostedEmailAndProfileSetupScreensWithoutNetwork() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-isolated","-ui-hosted-auth-fixture"]
+        app.launchEnvironment["VELOQ_TEST_ID"] = UUID().uuidString
+        app.launch()
+        app.buttons["Open dashboard"].tap()
+        app.tabBars.buttons["Social"].tap()
+        app.buttons["Sign in or create account"].tap()
+        XCTAssertTrue(app.textFields["crew-auth-email"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.textFields["crew-profile-handle"].exists)
+        let create = app.segmentedControls.buttons["Create account"]
+        XCTAssertTrue(create.waitForExistence(timeout:5)); create.tap()
+        let confirmation = app.staticTexts.containing(NSPredicate(format:"label CONTAINS %@","Confirm your email")).firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout:5))
+        screenshot(app,"Crew-hosted-signup")
+        app.terminate()
+        app.launchArguments = ["-ui-isolated","-ui-hosted-auth-fixture","-ui-hosted-profile-fixture"]
+        app.launchEnvironment["VELOQ_TEST_ID"] = UUID().uuidString
+        app.launch()
+        app.buttons["Open dashboard"].tap()
+        app.tabBars.buttons["Social"].tap()
+        app.buttons["Complete your profile"].tap()
+        XCTAssertTrue(app.textFields["crew-profile-handle"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.textFields["Display name"].exists)
+        XCTAssertFalse(app.textFields["crew-auth-email"].exists)
+        XCTAssertFalse(app.buttons["Create profile"].isEnabled)
+        screenshot(app,"Crew-hosted-profile")
+    }
+
     /// A network-isolated signed-in fixture checks the real SwiftUI views and
     /// consent flow. Server membership/authorization are exercised separately.
     @MainActor func testCrewProfileGarageAndGroupDriveConsent() {
