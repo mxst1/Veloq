@@ -11,11 +11,31 @@ final class MapPreferenceFlowTests: XCTestCase {
         app.buttons["Open dashboard"].tap()
 
         func reveal(_ element: XCUIElement) {
-            for _ in 0..<8 where !element.isHittable {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77)).press(forDuration: 0.05, thenDragTo:
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40)))
+            // A clipped Form row can report hittable even with its midpoint
+            // outside the window. Tiny, slow drags avoid skipping a row
+            // on compact screens; if it has already passed, scroll back.
+            let top = app.navigationBars["Settings"].frame.maxY + 4
+            let bottom = app.frame.maxY - 45
+            func fullyVisible() -> Bool {
+                guard element.exists && element.isHittable else { return false }
+                let frame = element.frame
+                return !frame.isEmpty && frame.minY >= top && frame.maxY <= bottom
             }
-            XCTAssertTrue(element.isHittable)
+            for attempt in 0..<24 {
+                if fullyVisible() { return }
+                let dragUp: Bool
+                if element.exists && !element.frame.isEmpty {
+                    dragUp = element.frame.midY >= (top + bottom) / 2
+                } else {
+                    // Search toward the bottom, then back up in case the
+                    // lazy Form has removed a row that was scrolled past.
+                    dragUp = attempt < 12
+                }
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: dragUp ? 0.71 : 0.53))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: dragUp ? 0.53 : 0.71))
+                start.press(forDuration: 0.10, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.12)
+            }
+            XCTAssertTrue(fullyVisible(), "Settings row must be fully visible: \(element.identifier)")
         }
         func openSettings() {
             let button = app.buttons["Settings"]
@@ -78,7 +98,9 @@ final class MapPreferenceFlowTests: XCTestCase {
         let reset = app.buttons["Reset dashboard settings"]
         reveal(reset)
         reset.tap()
-        app.buttons["Reset settings"].tap()
+        let confirmReset = app.buttons["Reset settings"]
+        XCTAssertTrue(confirmReset.waitForExistence(timeout: 8), "Reset confirmation must appear before confirming.")
+        confirmReset.tap()
         app.buttons["Done"].tap()
         openSettings()
         reveal(appearance)
