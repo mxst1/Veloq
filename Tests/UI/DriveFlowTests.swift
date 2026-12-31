@@ -182,11 +182,23 @@ final class DriveFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Nightshift"].waitForExistence(timeout:8))
         shot("garage-collection")
         func garageElement(_ id:String)->XCUIElement { app.descendants(matching:.any).matching(identifier:id).firstMatch }
-        func reveal(_ element:XCUIElement,down:Bool=true){
-            for _ in 0..<6 { if element.exists && element.isHittable {return};if down{app.swipeUp()}else{app.swipeDown()} }
+        func reveal(_ element:XCUIElement,down:Bool=true,interactive:Bool=false){
+            // Static combined accessibility elements may not be hittable;
+            // use their visible frame. Short drags avoid skipping lazy rows.
+            let area=app.frame.insetBy(dx:0,dy:100)
+            func visible()->Bool {
+                element.exists && (interactive ? element.isHittable : area.intersects(element.frame))
+            }
+            for _ in 0..<14 {
+                if visible(){return}
+                let start=app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:down ? 0.73 : 0.40))
+                let end=app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:down ? 0.40 : 0.73))
+                start.press(forDuration:0.05,thenDragTo:end)
+            }
+            XCTAssertTrue(visible(),"Could not reveal \(element.debugDescription)")
         }
         func open(_ name:String){
-            let row=garageElement("garage-open-\(name)");reveal(row);XCTAssertTrue(row.isHittable);row.tap()
+            let row=garageElement("garage-open-\(name)");reveal(row,interactive:true);XCTAssertTrue(row.isHittable);row.tap()
             XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout:8))
         }
         open("Nightshift")
@@ -201,7 +213,7 @@ final class DriveFlowTests: XCTestCase {
         app.segmentedControls.buttons["Service"].tap()
         let oil=app.staticTexts["Oil and filter"];reveal(oil);XCTAssertTrue(oil.exists)
         shot("garage-service-book")
-        let add=garageElement("garage-add-service");reveal(add,down:false);XCTAssertTrue(add.isHittable);add.tap()
+        let add=garageElement("garage-add-service");reveal(add,down:false,interactive:true);XCTAssertTrue(add.isHittable);add.tap()
         XCTAssertTrue(app.navigationBars["Service entry"].waitForExistence(timeout:8))
         let title=app.textFields["garage-service-title"];title.tap();title.typeText("Tire rotation")
         app.navigationBars["Service entry"].buttons["Save"].tap()
@@ -217,11 +229,11 @@ final class DriveFlowTests: XCTestCase {
         reveal(rotation);XCTAssertTrue(rotation.exists)
         app.navigationBars["Nightshift"].buttons.element(boundBy:0).tap()
         open("Weekender")
-        let select=garageElement("garage-select-active");reveal(select);XCTAssertTrue(select.isHittable);select.tap()
+        let select=garageElement("garage-select-active");reveal(select,interactive:true);XCTAssertTrue(select.isHittable);select.tap()
         XCTAssertTrue(garageElement("garage-selected-active").waitForExistence(timeout:5))
         app.navigationBars["Weekender"].buttons.element(boundBy:0).tap()
         open("Nightshift")
-        let edit=garageElement("garage-edit");reveal(edit,down:false);XCTAssertTrue(edit.isHittable);edit.tap()
+        let edit=garageElement("garage-edit");reveal(edit,down:false,interactive:true);XCTAssertTrue(edit.isHittable);edit.tap()
         XCTAssertTrue(app.navigationBars["Vehicle details"].waitForExistence(timeout:8))
         let nickname=app.textFields["Nickname"];nickname.tap();nickname.typeText(" GT")
         app.navigationBars["Vehicle details"].buttons["Save"].tap()
