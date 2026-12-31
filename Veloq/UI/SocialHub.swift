@@ -122,7 +122,7 @@ struct SocialHub: View {
                             Text("@" + me.handle).font(.caption).foregroundStyle(p.muted)
                         }
                         Spacer(); Image(systemName:"chevron.right").font(.caption).foregroundStyle(p.muted)
-                    }
+                    }.contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(moving).accessibilityLabel("My profile")
                 Divider()
                 HStack(spacing:4) {
@@ -131,7 +131,7 @@ struct SocialHub: View {
                             Caption("Friends").foregroundStyle(p.muted)
                             Text("\(social.friends.friends.count)").font(.title2.bold()).monospacedDigit()
                             Text(social.friends.incoming.isEmpty ? "View friends" : "\(social.friends.incoming.count) pending").font(.caption).foregroundStyle(p.accent)
-                        }.frame(maxWidth:.infinity,alignment:.leading)
+                        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(moving).accessibilityLabel("Friends")
                     Divider().frame(height:56)
                     Button { showGarage = true } label: {
@@ -139,7 +139,7 @@ struct SocialHub: View {
                             Caption("Shared garage").foregroundStyle(p.muted)
                             Image(systemName:"car.2.fill").font(.title2.weight(.semibold))
                             Text("Friends only").font(.caption).foregroundStyle(p.accent)
-                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,12)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,12).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(moving).accessibilityLabel("Shared garage")
                 }
             }

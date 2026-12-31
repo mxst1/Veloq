@@ -56,7 +56,9 @@ final class SocialPrivacyUITests: XCTestCase {
         let garage = app.buttons["Shared garage"]
         XCTAssertTrue(garage.waitForExistence(timeout:8))
         reveal(garage,in:app,down:false)
+        XCTAssertTrue(garage.isHittable, "The shared garage action must be reachable from Crew.")
         garage.tap()
+        XCTAssertTrue(app.navigationBars["Shared garage"].waitForExistence(timeout:8), "Tapping the shared garage tile must open its sheet.")
         let car = app.descendants(matching:.any).matching(identifier:"crew-garage-Weekend coupe").firstMatch
         reveal(car,in:app,down:true)
         XCTAssertTrue(car.waitForExistence(timeout:8))
