@@ -46,6 +46,7 @@ class DeviceIPA(unittest.TestCase):
             "MinimumOSVersion": "17.0", "UIDeviceFamily": [1], "CFBundleExecutable": "Veloq",
             "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1",
             "NSSupportsLiveActivities": True,
+            "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon", "CFBundleIconFiles": ["AppIcon60x60"]}},
         }))
         (self.framework / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "com.maplibre.mapbox", "CFBundlePackageType": "FMWK",
@@ -62,6 +63,12 @@ class DeviceIPA(unittest.TestCase):
         }))
         (self.extension / "VeloqDriveActivity").write_bytes(binary(linked=False))
         (self.app / "Veloq").write_bytes(binary())
+        # This synthetic fixture verifies presence, not real PNG rendering.
+        (self.app / "AppIcon60x60@2x.png").write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+        (self.app / "Assets.car").write_bytes(b"fixture catalog")
+        metadata = self.app / "Metadata.appintents"
+        metadata.mkdir()
+        (metadata / "extract.actionsdata").write_bytes(b"fixture shortcut metadata")
         (self.framework / "MapLibre").write_bytes(binary(kind=6, minimum=verifier.IOS15_5))
         (self.framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({"NSPrivacyTracking": False}))
         license_path = Path(__file__).resolve().parent.parent / "Veloq/Resources/MapLibre-LICENSE.txt"
@@ -95,7 +102,19 @@ class DeviceIPA(unittest.TestCase):
         self.assertTrue(result["carPlayLiveActivities"])
         self.assertFalse(result["carPlay"])
         self.assertTrue(result["widgetExtensionEmbedded"])
+        self.assertTrue(result["appIntentsMetadataEmbedded"])
+        self.assertEqual(len(result["appIconSHA256"]), 64)
         self.assertEqual(result["widgetBundleIdentifier"], "app.veloq.logbook.DriveActivity")
+
+    def test_missing_compiled_icon_rejected(self):
+        (self.app / "AppIcon60x60@2x.png").unlink()
+        with self.assertRaisesRegex(AssertionError, "Compiled iPhone icon missing"):
+            self.verify()
+
+    def test_missing_intents_metadata_rejected(self):
+        (self.app / "Metadata.appintents").rename(self.app / "Missing")
+        with self.assertRaisesRegex(AssertionError, "App Intents metadata directory missing"):
+            self.verify()
 
     def test_missing_widget_rejected(self):
         self.extension.rename(self.extension.with_name("Wrong.appex"))

@@ -196,4 +196,127 @@ final class ProgressionTests: XCTestCase {
         XCTAssertEqual(empty.xp, 0)
         XCTAssertTrue(try reopened.points(for: d.id).isEmpty)
     }
+
+    private func recapDate(_ iso: String) throws -> Date {
+        try XCTUnwrap(ISO8601DateFormatter().date(from: iso))
+    }
+
+    private func recapCalendar(_ zone: String = "America/Chicago", firstDay: Int = 2) throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+        calendar.firstWeekday = firstDay
+        calendar.minimumDaysInFirstWeek = 1
+        return calendar
+    }
+
+    func testRecapUsesLocalStartDateAcrossMidnightAndYear() throws {
+        let calendar = try recapCalendar()
+        // These are both January 1 in UTC, but the first trip started in
+        // December locally and finished in January. It belongs only to December.
+        let oldStart = try recapDate("2027-01-01T05:59:00Z")
+        let newStart = try recapDate("2027-01-01T06:00:00Z")
+        let now = try recapDate("2027-01-02T06:00:00Z")
+        let old = drive(at: oldStart, distance: 1_200)
+        let new = drive(at: newStart, distance: 2_400)
+        let previousFirst = drive(at: try recapDate("2026-12-01T06:00:00Z"), distance: 600)
+        let recap = try XCTUnwrap(PeriodDriveRecap(drives: [old, new, previousFirst], period: .month,
+                                                     now: now, calendar: calendar))
+        XCTAssertEqual(recap.interval.start, newStart)
+        XCTAssertEqual(recap.interval.end, try recapDate("2027-02-01T06:00:00Z"))
+        XCTAssertEqual(recap.comparisonInterval.start, try recapDate("2026-12-01T06:00:00Z"))
+        XCTAssertEqual(recap.comparisonInterval.end, try recapDate("2026-12-02T06:00:00Z"))
+        XCTAssertEqual(recap.current.distance, 2_400)
+        XCTAssertEqual(recap.previous.distance, 600)
+        XCTAssertEqual(recap.current.tripCount, 1)
+        XCTAssertEqual(recap.current.recordedDays, 1)
+        XCTAssertEqual(recap.days.count, 31)
+        XCTAssertEqual(recap.days.first?.totals.distance, 2_400)
+        XCTAssertFalse(recap.days[1].isFuture)
+        XCTAssertTrue(recap.days[2].isFuture)
+        XCTAssertEqual(recap.days.reduce(0) { $0 + $1.totals.distance }, recap.current.distance)
+        let spanningWeek = try XCTUnwrap(PeriodDriveRecap(drives: [old, new], period: .week,
+                                                              now: now, calendar: calendar))
+        XCTAssertEqual(spanningWeek.current.tripCount, 2)
+        XCTAssertEqual(spanningWeek.current.recordedDays, 2)
+        XCTAssertEqual(spanningWeek.current.distance, 3_600)
+        let december = try XCTUnwrap(PeriodDriveRecap(drives: [old, new], period: .month,
+                                                         now: try recapDate("2027-01-01T05:59:59Z"), calendar: calendar))
+        // Neither is complete before this cutoff.
+        XCTAssertEqual(december.current.tripCount, 0)
+    }
+
+    func testRecapWeekMatchingWallTimeAcrossDaylightSaving() throws {
+        let calendar = try recapCalendar()
+        // Sunday March 8, 2026, noon CDT. Last Sunday was noon CST.
+        let now = try recapDate("2026-03-08T17:00:00Z")
+        let preceding = drive(at: try recapDate("2026-03-01T17:30:00Z"), distance: 1_500)
+        let tooLate = drive(at: try recapDate("2026-03-01T18:30:00Z"), distance: 2_500)
+        let current = drive(at: try recapDate("2026-03-08T15:00:00Z"), distance: 3_500)
+        let recap = try XCTUnwrap(PeriodDriveRecap(drives: [current, preceding, tooLate], period: .week,
+                                                     now: now, calendar: calendar))
+        XCTAssertEqual(recap.interval.start, try recapDate("2026-03-02T06:00:00Z"))
+        XCTAssertEqual(recap.interval.end, try recapDate("2026-03-09T05:00:00Z"))
+        XCTAssertEqual(recap.comparisonInterval.end, try recapDate("2026-03-01T18:00:00Z"))
+        XCTAssertEqual(recap.previous.distance, 1_500)
+        XCTAssertEqual(recap.current.distance, 3_500)
+        XCTAssertEqual(recap.days.count, 7)
+        XCTAssertEqual(recap.days.last?.totals.tripCount, 1)
+        XCTAssertEqual(recap.days.last?.date, try recapDate("2026-03-08T06:00:00Z"))
+
+        let sundayFirst = try XCTUnwrap(PeriodDriveRecap(drives: [], period: .week, now: now,
+                                                           calendar: try recapCalendar(firstDay: 1)))
+        XCTAssertEqual(sundayFirst.interval.start, try recapDate("2026-03-08T06:00:00Z"))
+        XCTAssertEqual(sundayFirst.days.filter(\.isFuture).count, 6)
+    }
+
+    func testRecapComparisonCapsAtShorterLeapMonthEnd() throws {
+        let calendar = try recapCalendar("UTC")
+        let leapDay = drive(at: try recapDate("2024-02-29T22:00:00Z"), distance: 6_000)
+        let marchStart = drive(at: try recapDate("2024-03-01T00:00:00Z"), distance: 4_000)
+        let now = try recapDate("2024-03-31T12:00:00Z")
+        let recap = try XCTUnwrap(PeriodDriveRecap(drives: [leapDay, marchStart], period: .month,
+                                                     now: now, calendar: calendar))
+        XCTAssertEqual(recap.comparisonInterval.start, try recapDate("2024-02-01T00:00:00Z"))
+        XCTAssertEqual(recap.comparisonInterval.end, try recapDate("2024-03-01T00:00:00Z"))
+        XCTAssertEqual(recap.previous.distance, 6_000)
+        XCTAssertEqual(recap.current.distance, 4_000)
+        XCTAssertEqual(recap.days.count, 31)
+        let atMidnight = try XCTUnwrap(PeriodDriveRecap(drives: [leapDay, marchStart], period: .month,
+                                                             now: try recapDate("2024-03-01T00:00:00Z"), calendar: calendar))
+        XCTAssertEqual(atMidnight.comparisonInterval.duration, 0)
+        XCTAssertEqual(atMidnight.previous.tripCount, 0)
+        XCTAssertEqual(atMidnight.current.tripCount, 0)
+    }
+
+    func testRecapReconcilesDuplicatesCorruptionDeletionAndFutureSessions() throws {
+        let calendar = try recapCalendar("UTC")
+        let now = try recapDate("2026-12-18T12:00:00Z")
+        let actual = drive(at: try recapDate("2026-12-16T12:00:00Z"), distance: 1_200)
+        var edited = actual
+        edited.title = "Rename only"
+        let stationary = drive(at: try recapDate("2026-12-17T12:00:00Z"), distance: 0, moving: 0)
+        let future = drive(at: try recapDate("2026-12-19T12:00:00Z"))
+        let unfinished = drive(at: now.addingTimeInterval(-10))
+        var corrupt = drive(at: now.addingTimeInterval(-600))
+        corrupt.distance = .infinity
+        var simultaneousConflict = actual
+        simultaneousConflict.distance = 2_000
+        let invalid = [stationary, future, unfinished, corrupt]
+        let first = try XCTUnwrap(PeriodDriveRecap(drives: invalid + [actual, edited], period: .week,
+                                                     now: now, calendar: calendar))
+        XCTAssertEqual(first.current.tripCount, 1)
+        XCTAssertEqual(first.current.distance, 1_200)
+        XCTAssertEqual(first.current.recordedDays, 1)
+        XCTAssertEqual(first, try XCTUnwrap(PeriodDriveRecap(drives: [edited, actual] + Array(invalid.reversed()),
+                                                            period: .week, now: now, calendar: calendar)))
+        let conflicted = try XCTUnwrap(PeriodDriveRecap(drives: [actual, simultaneousConflict], period: .week,
+                                                          now: now, calendar: calendar))
+        XCTAssertEqual(conflicted.current.tripCount, 0)
+        let removed = try XCTUnwrap(PeriodDriveRecap(drives: invalid, period: .week, now: now, calendar: calendar))
+        XCTAssertEqual(removed.current.tripCount, 0)
+        XCTAssertEqual(removed.current.distance, 0)
+        XCTAssertTrue(removed.days.allSatisfy { $0.totals.tripCount == 0 })
+        XCTAssertEqual(removed.previous.tripCount, 0)
+    }
+
 }

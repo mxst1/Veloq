@@ -491,6 +491,12 @@ import Foundation
     }
     func pulse(_ recorder: Recorder) async {
         guard !recorder.laboratory, !isolated else { return }
+        // Detected trips are private drafts even if the user enabled sharing for an earlier or upcoming ordinary drive.
+        if recorder.current?.automaticCandidate == true {
+            stopSharing()
+            await refresh()
+            return
+        }
         // Do not even consult the GPS recorder without affirmative, active foreground consent.
         if foreground, sharing, !isolated, !recorder.laboratory, !isPublishing,
            let api, let token, let p = party, let since = shareSince {
@@ -531,7 +537,10 @@ struct SocialSessionBridge: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: phase, initial: true) { _, p in social.appIsActive(p == .active) }
-            .onChange(of: recorder.current?.state) { _, state in social.recordingChanged(state, id:recorder.current?.id) }
+            .onChange(of: recorder.current?.state) { _, state in
+                if recorder.current?.automaticCandidate == true { social.stopSharing() }
+                else { social.recordingChanged(state, id:recorder.current?.id) }
+            }
             .task(id: phase) {
                 guard phase == .active else { return }
                 while !Task.isCancelled {

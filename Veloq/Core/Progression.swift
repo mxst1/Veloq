@@ -9,7 +9,7 @@ struct RecordedDriveTotals: Equatable {
     let seconds: Double       // recording time, excluding pauses
     let moving: Double        // measured moving time
     let climb: Double         // metres
-    let recordedDays: Int     // distinct UTC start dates
+    let recordedDays: Int     // distinct start dates in the supplied calendar
 
     var meanSpeed: Double? {
         guard moving > 0 else { return nil }
@@ -218,5 +218,100 @@ struct VehicleGarageSnapshot {
             DriveAchievement("garage-hundred-km", "Hundred on record", "100 km in this vehicle's recorded trips", "map", current: kilometres(100), target: 100),
             DriveAchievement("garage-service-entry", "Service journal", "1 saved service record", "wrench.and.screwdriver", current: recordedService, target: 1)
         ]
+    }
+}
+
+
+/// Calendar recaps are deliberately separate from UTC lifetime milestones.
+/// Each recap attributes a completed trip to the local date it started, so
+/// an overnight drive appears once. Comparison periods use the same elapsed
+/// calendar days and time; a shorter previous month is capped at its end.
+enum DriveRecapPeriod: String, CaseIterable, Hashable {
+    case week, month
+
+    fileprivate var component: Calendar.Component {
+        self == .week ? .weekOfYear : .month
+    }
+}
+
+struct DriveRecapDay: Identifiable, Equatable {
+    let date: Date
+    let totals: RecordedDriveTotals
+    let isFuture: Bool
+    var id: Date { date }
+}
+
+struct PeriodDriveRecap: Equatable {
+    let period: DriveRecapPeriod
+    let interval: DateInterval
+    let comparisonInterval: DateInterval
+    let current: RecordedDriveTotals
+    let previous: RecordedDriveTotals
+    let days: [DriveRecapDay]
+
+    init?(drives: [Drive], period: DriveRecapPeriod, now: Date = Date(), calendar: Calendar = .current) {
+        guard ProgressionSnapshot.validDate(now),
+              let active = calendar.dateInterval(of: period.component, for: now),
+              active.start <= now, now < active.end,
+              let priorAnchor = calendar.date(byAdding: period.component, value: -1, to: active.start),
+              let prior = calendar.dateInterval(of: period.component, for: priorAnchor) else { return nil }
+
+        // Use calendar arithmetic instead of fixed 86,400-second days, including
+        // across a daylight-saving transition or variable-length month.
+        let currentDay = calendar.startOfDay(for: now)
+        let wallTime = calendar.dateComponents([.hour, .minute, .second], from: now)
+        guard let elapsedDays = calendar.dateComponents([.day],
+                from: calendar.startOfDay(for: active.start), to: currentDay).day,
+              let priorDay = calendar.date(byAdding: .day, value: elapsedDays, to: prior.start),
+              let hour = wallTime.hour, let minute = wallTime.minute, let second = wallTime.second else { return nil }
+        let priorCutoff: Date
+        if priorDay >= prior.end {
+            // For example, March 31 has no matching day in February.
+            priorCutoff = prior.end
+        } else {
+            // Match local wall-clock time instead of subtracting seconds.
+            // If the older date skipped a DST hour, advance to its next valid
+            // time. In a repeated hour choose the first occurrence.
+            guard let matching = calendar.date(bySettingHour: hour, minute: minute, second: second,
+                                              of: priorDay, matchingPolicy: .nextTime,
+                                              repeatedTimePolicy: .first, direction: .forward),
+                  let dayEnd = calendar.dateInterval(of: .day, for: priorDay)?.end else { return nil }
+            priorCutoff = min(dayEnd, matching)
+        }
+        let comparableEnd = min(prior.end, max(prior.start, priorCutoff))
+        let comparable = DateInterval(start: prior.start, end: comparableEnd)
+
+        // Use the same validation and duplicate/conflict rejection as lifetime
+        // totals. A completion in the future is not an actual recorded trip yet.
+        let saved = ProgressionSnapshot.uniqueRecords(drives).filter { drive in
+            guard let end = drive.ended else { return false }
+            return end <= now
+        }
+        let currentRecords = saved.filter { $0.started >= active.start && $0.started < now }
+        let previousRecords = saved.filter {
+            $0.started >= comparable.start && $0.started < comparable.end
+        }
+        let byDay = Dictionary(grouping: currentRecords) { calendar.startOfDay(for: $0.started) }
+        let today = calendar.startOfDay(for: now)
+        var daily: [DriveRecapDay] = []
+        var cursor = calendar.startOfDay(for: active.start)
+        while cursor < active.end {
+            // Standard calendar months have 28...31 days. A bounded guard also
+            // protects against unexpected calendar arithmetic near date limits.
+            guard daily.count < 32, let next = calendar.date(byAdding: .day, value: 1, to: cursor),
+                  next > cursor else { return nil }
+            daily.append(DriveRecapDay(date: cursor,
+                                      totals: RecordedDriveTotals(validDrives: byDay[cursor] ?? [], calendar: calendar),
+                                      isFuture: cursor > today))
+            cursor = calendar.startOfDay(for: next)
+            guard cursor > daily[daily.count - 1].date else { return nil }
+        }
+
+        self.period = period
+        interval = active
+        comparisonInterval = comparable
+        current = RecordedDriveTotals(validDrives: currentRecords, calendar: calendar)
+        previous = RecordedDriveTotals(validDrives: previousRecords, calendar: calendar)
+        days = daily
     }
 }

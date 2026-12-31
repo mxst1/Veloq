@@ -21,7 +21,7 @@ struct SocialHub: View {
     @State private var code = ""
     @State private var copiedCode: String?
     private var moving: Bool {
-        recorder.current?.state == .recording && (recorder.fresh(Date())?.speed ?? .infinity) > 1.2
+        recorder.current?.automaticCandidate == true || (recorder.current?.state == .recording && (recorder.fresh(Date())?.speed ?? .infinity) > 1.2)
     }
     var body: some View {
         if recorder.laboratory {

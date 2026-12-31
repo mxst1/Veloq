@@ -3,9 +3,9 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
-// This extension has no networking, location access, App Groups or controls.
-// The only data is ActivityKit's last local, opt-in recording snapshot.
-@main
+// This live activity has no networking, location access, App Groups or controls.
+// Its only data is ActivityKit's last local, opt-in recording snapshot.
+// The extension's @main WidgetBundle lives in LauncherWidgets.swift.
 struct VeloqDriveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         // Swift's availability-dependent opaque return keeps the same activity

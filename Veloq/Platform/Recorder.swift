@@ -15,10 +15,18 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             storePreferences()
             if oldValue.driveLiveActivityEnabled && !prefs.driveLiveActivityEnabled {
                 driveActivity?.end()
-            } else if prefs.driveLiveActivityEnabled, oldValue.units != prefs.units, let current {
+            } else if prefs.driveLiveActivityEnabled, oldValue.units != prefs.units, let current, current.automaticCandidate != true {
                 driveActivity?.observe(drive: current, units: prefs.units, transition: true)
             }
             // Enabling mid-trip does not start an activity. Only begin/resume can.
+            if oldValue.autoDriveEnabled != prefs.autoDriveEnabled {
+                if prefs.autoDriveEnabled { syncAutomaticDetection() }
+                else {
+                    cancelAutomaticStart()
+                    if current?.automaticCandidate == true, current?.state == .recording { pause() }
+                }
+            }
+            if oldValue.energySavingEnabled != prefs.energySavingEnabled { applySensorPolicy() }
         }
     }
     @Published var message: String?
@@ -51,10 +59,15 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     private let motion = CMMotionManager()
     private var engine = TelemetryEngine()
     private var acceptingSince = Date.distantFuture
-    private enum StartIntent { case manual, closedCourse, armVehicleMotion }
+    private enum StartIntent { case manual, closedCourse, armVehicleMotion, persistentAutomatic }
     private var pendingStart: StartIntent?
     private lazy var tripWatch = VehicleMotionWatch()
     private var timer: Timer?
+    private var stopGate = AutoDriveStopGate()
+    private var requiresDeparture = false
+    private var background = false
+    private var currentPolicy: DriveSensorPolicy?
+    private let permitsAutomaticDetection: Bool
     let laboratory: Bool
     #if DEBUG
     private var replayIndex = 0
@@ -66,6 +79,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     init(folder: URL? = nil, defaults: UserDefaults = .standard, laboratory: Bool = false) {
         self.defaults = defaults
         self.laboratory = laboratory
+        permitsAutomaticDetection = folder == nil && !laboratory
         prefs = defaults.data(forKey: "cockpit.v1").flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
         super.init()
         do {
@@ -79,16 +93,28 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             book = store
             history = try store.drives(active: false)
             garage = try store.vehicles()
+            #if DEBUG && targetEnvironment(simulator)
+            if folder != nil, !laboratory, ProcessInfo.processInfo.arguments.contains("-ui-auto-candidate-fixture"),
+               try store.drives(active: true).isEmpty, history.isEmpty {
+                let start = Date().addingTimeInterval(-420)
+                let draft = Drive(started: start, checkpoint: start.addingTimeInterval(360), state: .paused,
+                                  seconds: 360, moving: 300, distance: 2200, automaticCandidate: true)
+                try store.save(draft)
+            }
+            #endif
             if var session = try store.drives(active: true).first {
                 session.state = .paused
                 try store.save(session)
                 route = try store.points(for: session.id)
                 current = session
                 recovered = true
+                if session.automaticCandidate == true { requiresDeparture = true }
             }
             storeReady = true
         } catch { message = error.localizedDescription }
         if folder == nil && !laboratory {
+            NotificationCenter.default.addObserver(self, selector: #selector(activated),
+                                                   name: UIApplication.didBecomeActiveNotification, object: nil)
             let manager = DriveActivityManager()
             driveActivity = manager
             manager.endOrphansOnLaunch()
@@ -221,12 +247,57 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         request(.closedCourse)
     }
     func armAutomaticStart() {
-        guard !laboratory, current == nil else { return }
+        guard permitsAutomaticDetection, current == nil else { return }
         request(.armVehicleMotion)
     }
+    func setAutomaticDetectionEnabled(_ enabled: Bool) {
+        prefs.autoDriveEnabled = enabled
+        if enabled { syncAutomaticDetection(requestPermission: true) }
+    }
+    func skipAutomaticTrip() {
+        requiresDeparture = true
+        cancelAutomaticStart()
+        syncAutomaticDetection()
+    }
     func cancelAutomaticStart() {
-        if pendingStart == .armVehicleMotion { pendingStart = nil; waiting = false }
+        if pendingStart == .armVehicleMotion || pendingStart == .persistentAutomatic {
+            pendingStart = nil; waiting = false
+        }
         if detectionArmed { tripWatch.stop(); detectionArmed = false }
+    }
+    func sceneChanged(_ phase: ScenePhase) {
+        background = phase != .active
+        if phase == .background {
+            cancelAutomaticStart()
+            checkpoint()
+        }
+        if phase == .active { syncAutomaticDetection() }
+        applySensorPolicy()
+    }
+    @objc private func activated() {
+        background = false
+        syncAutomaticDetection()
+        applySensorPolicy()
+    }
+    private func syncAutomaticDetection(requestPermission: Bool = false) {
+        guard permitsAutomaticDetection, prefs.onboarded, prefs.autoDriveEnabled,
+              storeReady, current == nil, UIApplication.shared.applicationState == .active else { return }
+        let motionAccess = CMMotionActivityManager.authorizationStatus()
+        if motionAccess == .denied || motionAccess == .restricted || !CMMotionActivityManager.isActivityAvailable() {
+            prefs.autoDriveEnabled = false
+            if requestPermission { message = "Motion detection is unavailable. You can still start drives manually." }
+            return
+        }
+        guard !waiting, !detectionArmed else { return }
+        switch location.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            startAutomaticWatch(persistent: true)
+        case .notDetermined:
+            if requestPermission { request(.persistentAutomatic) }
+        default:
+            // Never repeatedly raise a permission dialog during app launch.
+            if requestPermission { denied = true }
+        }
     }
     private func request(_ intent: StartIntent) {
         guard storeReady, !waiting, current?.state != .recording else { return }
@@ -244,22 +315,40 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         }
     }
     private func authorized(_ intent: StartIntent) {
-        guard intent == .armVehicleMotion else { begin(course: intent == .closedCourse); return }
+        switch intent {
+        case .manual, .closedCourse:
+            begin(course: intent == .closedCourse)
+        case .armVehicleMotion:
+            startAutomaticWatch(persistent: false)
+        case .persistentAutomatic:
+            syncAutomaticDetection()
+        }
+    }
+    private func startAutomaticWatch(persistent: Bool) {
+        guard current == nil, storeReady, (!persistent || prefs.autoDriveEnabled) else { return }
         detectionArmed = true
-        tripWatch.start { [weak self] event in
+        tripWatch.start(persistent: persistent, requiresDeparture: persistent && requiresDeparture) { [weak self] event in
             guard let self, self.detectionArmed else { return }
             self.detectionArmed = false
             switch event {
             case .detected:
-                guard self.current == nil, self.storeReady else { return }
+                guard self.current == nil, self.storeReady, UIApplication.shared.applicationState == .active,
+                      !persistent || self.prefs.autoDriveEnabled else { return }
                 let permission = self.location.authorizationStatus
                 guard permission == .authorizedAlways || permission == .authorizedWhenInUse else {
                     self.denied = true; return
                 }
-                self.begin()
+                // Only explicit, one-trip arming may open an ordinary drive.
+                // Persistent detection cannot know who is driving.
+                if persistent { self.requiresDeparture = true }
+                self.begin(detected: persistent)
             case .expired: break
-            case .denied: self.message = "Motion access is off. You can still start a drive manually."
-            case .unavailable: self.message = "Vehicle motion detection is unavailable on this device. Start your drive manually."
+            case .denied:
+                if persistent { self.prefs.autoDriveEnabled = false }
+                self.message = "Motion access is off. You can still start a drive manually."
+            case .unavailable:
+                if persistent { self.prefs.autoDriveEnabled = false }
+                self.message = "Vehicle motion detection is unavailable on this device. Start your drive manually."
             }
         }
     }
@@ -268,6 +357,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             if let intent = pendingStart { pendingStart = nil; waiting = false; authorized(intent) }
+            else { syncAutomaticDetection() }
         case .denied, .restricted:
             let wasRequested = pendingStart != nil || detectionArmed || current?.state == .recording
             cancelAutomaticStart()
@@ -278,9 +368,11 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         default: break
         }
     }
-    private func begin(course: Bool = false) {
+    private func begin(course: Bool = false, detected: Bool = false) {
         let now = Date()
-        var session = current ?? Drive(vehicleID: vehicle?.id, vehicleName: vehicle?.name ?? "", started: now, checkpoint: now)
+        var session = current ?? Drive(vehicleID: detected ? nil : vehicle?.id, vehicleName: detected ? "" : (vehicle?.name ?? ""), started: now, checkpoint: now)
+        if current == nil && detected { session.automaticCandidate = true }
+        stopGate = AutoDriveStopGate()
         if current == nil && course { session.courseSession = true }
         if current != nil { session.segment += 1 }
         session.state = .recording
@@ -302,7 +394,8 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             return
         }
         #endif
-        driveActivity?.begin(drive: session, units: prefs.units, optedIn: prefs.driveLiveActivityEnabled)
+        driveActivity?.begin(drive: session, units: prefs.units,
+                             optedIn: prefs.driveLiveActivityEnabled && session.automaticCandidate != true)
         location.allowsBackgroundLocationUpdates = true
         reducedAccuracy = location.accuracyAuthorization == .reducedAccuracy
         location.showsBackgroundLocationIndicator = true
@@ -310,12 +403,36 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         #if DEBUG
         if logReceiverQuality { receiverLog.notice("Started Core Location. Authorization \(self.location.authorizationStatus.rawValue), reduced precision \(self.reducedAccuracy), desired accuracy \(self.location.desiredAccuracy), activity \(self.location.activityType.rawValue).") }
         #endif
+        applySensorPolicy()
+    }
+    private func applySensorPolicy() {
+        guard !laboratory, let d = current, d.state == .recording else { return }
+        let policy = DriveSensorPolicy(saverEnabled: prefs.energySavingEnabled, background: background,
+                                       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                       course: d.courseSession == true)
+        guard currentPolicy != policy else { return }
+        currentPolicy = policy
         if motion.isDeviceMotionAvailable {
-            motion.deviceMotionUpdateInterval = 0.2
+            motion.stopDeviceMotionUpdates()
+            motion.deviceMotionUpdateInterval = policy.motionInterval
             motion.startDeviceMotionUpdates()
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkpoint() }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: policy.checkpointInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let d = self.current, let policy = self.currentPolicy else { return }
+                if d.automaticCandidate == true, AutoDriveStopGate.needsReviewWithoutSignal(
+                    now: Date(), acceptedSince: self.acceptingSince, latest: self.route.last?.time) {
+                    self.pause()
+                    return
+                }
+                // Each accepted GPS sample has already committed its summary.
+                // Avoid another SQLite write for a freshly saved checkpoint.
+                if Date().timeIntervalSince(d.checkpoint) >= policy.checkpointInterval - 0.25 {
+                    self.checkpoint()
+                }
+                self.applySensorPolicy()
+            }
         }
     }
     func checkpoint() {
@@ -324,7 +441,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         do {
             try book?.save(d)
             current = d
-            if prefs.driveLiveActivityEnabled {
+            if prefs.driveLiveActivityEnabled && d.automaticCandidate != true {
                 driveActivity?.observe(drive: d, units: prefs.units)
             }
         } catch { failRecording(error) }
@@ -344,6 +461,8 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         }
     }
     func end() {
+        // Generic manual end cannot approve or save a detected passenger trip.
+        if current?.automaticCandidate == true { pause(); return }
         guard var d = current else { return }
         let now = Date()
         d.tick(now)
@@ -357,11 +476,48 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             route = []
             recovered = false
             history.insert(d, at: 0)
+            requiresDeparture = true
+            syncAutomaticDetection()
         } catch { failRecording(error) }
+    }
+    func confirmAutomaticDrive(vehicleID: UUID?) {
+        guard var d = current, d.automaticCandidate == true, d.state == .paused, let book else { return }
+        // Classify as a driver trip only when reviewed and confirmed while parked.
+        let selected = garage.first { $0.id == vehicleID }
+        d.vehicleID = selected?.id
+        d.vehicleName = selected?.name ?? ""
+        d.automaticCandidate = nil
+        d.ended = d.checkpoint
+        d.state = .finished
+        do {
+            try book.save(d)
+            clearAutomaticCandidate()
+            history.insert(d, at: 0)
+            syncAutomaticDetection()
+        } catch {
+            message = "The detected trip is still waiting for review. " + error.localizedDescription
+        }
+    }
+    func discardAutomaticDrive() {
+        guard let d = current, d.automaticCandidate == true, d.state == .paused, let book else { return }
+        do {
+            try book.deleteDrive(d.id)
+            clearAutomaticCandidate()
+            syncAutomaticDetection()
+        } catch { message = "Could not discard the detected trip. " + error.localizedDescription }
+    }
+    private func clearAutomaticCandidate() {
+        stopSensors()
+        current = nil
+        route = []
+        recovered = false
+        requiresDeparture = true
     }
     private func stopSensors() {
         timer?.invalidate()
         timer = nil
+        currentPolicy = nil
+        stopGate = AutoDriveStopGate()
         if !laboratory {
             location.stopUpdatingLocation()
             location.allowsBackgroundLocationUpdates = false
@@ -410,9 +566,11 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             route.append(p)
             current = d
             indicatedSpeed = engine.displaySpeed
-            if prefs.driveLiveActivityEnabled {
+            if prefs.driveLiveActivityEnabled && d.automaticCandidate != true {
                 driveActivity?.observe(drive: d, units: prefs.units)
             }
+            // Keep a candidate pending, never automatically save or count it.
+            if d.automaticCandidate == true, stopGate.observe(p, now: now) { pause() }
         } catch { failRecording(error) }
     }
     func fresh(_ date: Date) -> TrackPoint? {

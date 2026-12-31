@@ -67,6 +67,10 @@ struct Vehicle: Codable, Identifiable, Equatable {
     var modifications = ""
     var color = ""
     var photo: Data?
+    // Optional framing preference, keeping the original image bytes intact.
+    // Legacy payloads and unrecognized future values show the full-bleed card.
+    var photoPresentation: String? = nil
+    var fitsPhoto: Bool { photoPresentation == "fit" }
     // Optional stored fields are an additive JSON payload extension: a vehicle
     // written by older app versions decodes with nil here, without a DB rewrite.
     // The manual odometer is distinct from measured distance in recorded drives.
@@ -131,6 +135,8 @@ struct Drive: Codable, Identifiable, Hashable {
     var notes = ""
     // Selected before recording. Nil for ordinary drives and all legacy records.
     var courseSession: Bool? = nil
+    // Detected trips stay active/paused and unassigned until the driver reviews.
+    var automaticCandidate: Bool? = nil
     var name: String { title.isEmpty ? started.formatted(date: .abbreviated, time: .shortened) : title }
     var meanSpeed: Double? { moving > 0 ? distance / moving : nil }
     mutating func tick(_ time: Date) {

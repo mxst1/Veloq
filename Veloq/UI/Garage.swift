@@ -151,11 +151,18 @@ private struct GaragePaint:Identifiable {
          .init(id:"Pearl",color:Color(red:0.85,green:0.87,blue:0.89)),
          .init(id:"Sage",color:Color(red:0.27,green:0.53,blue:0.43)),
          .init(id:"Ocean",color:Color(red:0.18,green:0.39,blue:0.68)),
-         .init(id:"Violet",color:Color(red:0.48,green:0.35,blue:0.68))]
+         .init(id:"Violet",color:Color(red:0.48,green:0.35,blue:0.68)),
+         .init(id:"Solar",color:Color(red:0.95,green:0.73,blue:0.22)),
+         .init(id:"Racing green",color:Color(red:0.09,green:0.35,blue:0.24)),
+         .init(id:"Rosé",color:Color(red:0.80,green:0.43,blue:0.51)),
+         .init(id:"Ice",color:Color(red:0.49,green:0.75,blue:0.84))]
     }
     static func resolve(_ name:String)->Color {
         let key=name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
         if let x=all.first(where:{$0.id.lowercased()==key}) { return x.color }
+        if key.hasPrefix("#"), key.count == 7, let rgb=UInt32(key.dropFirst(),radix:16) {
+            return Color(red:Double((rgb>>16)&255)/255,green:Double((rgb>>8)&255)/255,blue:Double(rgb&255)/255)
+        }
         switch key {
         case "black":return all[1].color
         case "red":return all[2].color
@@ -167,6 +174,28 @@ private struct GaragePaint:Identifiable {
         default:return all[0].color
         }
     }
+    static func hex(_ color:Color)->String? {
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        guard UIColor(color).resolvedColor(with:UITraitCollection(userInterfaceStyle:.dark)).getRed(&r,green:&g,blue:&b,alpha:&a),
+              [r,g,b].allSatisfy({$0.isFinite}) else{return nil}
+        func byte(_ value:CGFloat)->Int {Int((min(1,max(0,value))*255).rounded())}
+        return String(format:"#%02X%02X%02X",byte(r),byte(g),byte(b))
+    }
+}
+private enum GarageBodyStyle:String,CaseIterable {
+    case sedan="Sedan",coupe="Coupe",hatchback="Hatchback",wagon="Wagon",suv="SUV",truck="Pickup",van="Van",motorcycle="Motorcycle"
+    static func resolve(_ name:String)->Self {
+        let key=name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        if let exact=allCases.first(where:{$0.rawValue.lowercased()==key}){return exact}
+        if key.contains("motorcycle") || key.contains("motorbike") || key.contains("bike"){return .motorcycle}
+        if key.contains("truck") || key.contains("pickup"){return .truck}
+        if key.contains("van"){return .van}
+        if key.contains("wagon") || key.contains("estate"){return .wagon}
+        if key.contains("suv") || key.contains("crossover"){return .suv}
+        if key.contains("hatch"){return .hatchback}
+        if ["coupe","coupé","roadster","convertible","sports"].contains(where:{key.contains($0)}){return .coupe}
+        return .sedan
+    }
 }
 private struct GarageArtwork:View {
     let car:Vehicle
@@ -175,7 +204,16 @@ private struct GarageArtwork:View {
     var body:some View {
         GeometryReader { geo in
             if let photo=car.photo,let image=UIImage(data:photo) {
-                Image(uiImage:image).resizable().scaledToFill().frame(width:geo.size.width,height:geo.size.height).clipped()
+                ZStack(alignment:.bottomLeading) {
+                    Color(red:0.045,green:0.055,blue:0.075)
+                    Image(uiImage:image).resizable().aspectRatio(contentMode:car.fitsPhoto ? .fit : .fill)
+                        .frame(width:geo.size.width,height:geo.size.height).clipped()
+                    if large {
+                        Label("LOCAL PHOTO",systemImage:"lock.fill")
+                            .font(.system(size:9,weight:.semibold,design:.monospaced)).tracking(0.8)
+                            .foregroundStyle(.white).padding(7).background(.black.opacity(0.65),in:Capsule()).padding(10)
+                    }
+                }.frame(width:geo.size.width,height:geo.size.height).clipped()
             } else {
                 ZStack(alignment:.bottomLeading) {
                     GarageSilhouette(paint:GaragePaint.resolve(car.color),kind:car.kind,accent:p.accent)
@@ -192,61 +230,158 @@ private struct GarageSilhouette:View {
     let accent:Color
     var body:some View {
         Canvas { context,size in
-            context.fill(Path(CGRect(origin:.zero,size:size)),with:.color(Color(red:0.065,green:0.078,blue:0.095)))
+            let background=Path(CGRect(origin:.zero,size:size))
+            context.fill(background,with:.linearGradient(Gradient(colors:[Color(red:0.09,green:0.11,blue:0.15),Color(red:0.035,green:0.045,blue:0.065)]),startPoint:.zero,endPoint:CGPoint(x:0,y:size.height)))
             let scale=min(size.width/320,size.height/156)
             var g=context
-            g.translateBy(x:(size.width-320*scale)/2,y:(size.height-156*scale)/2); g.scaleBy(x:scale,y:scale)
-            let tall=["suv","truck","van","wagon"].contains{ kind.localizedCaseInsensitiveContains($0) }
-            let roof:CGFloat=tall ? 34 : 49
-            let rear:CGFloat=tall ? 218 : 205
-            let baseline:CGFloat=119
+            g.translateBy(x:(size.width-320*scale)/2,y:(size.height-156*scale)/2);g.scaleBy(x:scale,y:scale)
             for x in stride(from:20,through:300,by:28) {
-                var l=Path(); l.move(to:CGPoint(x:x,y:24)); l.addLine(to:CGPoint(x:x,y:139))
-                g.stroke(l,with:.color(.white.opacity(0.04)),lineWidth:0.7)
+                var line=Path();line.move(to:CGPoint(x:x,y:24));line.addLine(to:CGPoint(x:x,y:139))
+                g.stroke(line,with:.color(.white.opacity(0.035)),lineWidth:0.7)
             }
             for y in stride(from:27,through:139,by:28) {
-                var l=Path(); l.move(to:CGPoint(x:20,y:y)); l.addLine(to:CGPoint(x:300,y:y))
-                g.stroke(l,with:.color(.white.opacity(0.04)),lineWidth:0.7)
+                var line=Path();line.move(to:CGPoint(x:20,y:y));line.addLine(to:CGPoint(x:300,y:y))
+                g.stroke(line,with:.color(.white.opacity(0.035)),lineWidth:0.7)
             }
-            var floor=Path(); floor.move(to:CGPoint(x:26,y:138)); floor.addLine(to:CGPoint(x:294,y:138))
-            g.stroke(floor,with:.color(.white.opacity(0.17)),lineWidth:1)
-            g.fill(Path(ellipseIn:CGRect(x:28,y:121,width:264,height:18)),with:.color(.black.opacity(0.55)))
-            var shell=Path()
-            shell.move(to:CGPoint(x:28,y:108)); shell.addQuadCurve(to:CGPoint(x:42,y:86),control:CGPoint(x:25,y:91))
-            shell.addLine(to:CGPoint(x:89,y:76)); shell.addQuadCurve(to:CGPoint(x:130,y:roof),control:CGPoint(x:108,y:roof+4))
-            shell.addLine(to:CGPoint(x:rear,y:roof)); shell.addQuadCurve(to:CGPoint(x:250,y:76),control:CGPoint(x:rear+22,y:roof+2))
-            shell.addLine(to:CGPoint(x:277,y:84)); shell.addQuadCurve(to:CGPoint(x:294,y:108),control:CGPoint(x:289,y:88))
-            shell.addLine(to:CGPoint(x:291,y:baseline)); shell.addLine(to:CGPoint(x:30,y:baseline)); shell.closeSubpath()
-            g.fill(shell,with:.color(paint)); g.stroke(shell,with:.color(.white.opacity(0.32)),lineWidth:1.2)
-            var glass=Path()
-            glass.move(to:CGPoint(x:108,y:76)); glass.addQuadCurve(to:CGPoint(x:133,y:roof+6),control:CGPoint(x:120,y:roof+11))
-            glass.addLine(to:CGPoint(x:rear-3,y:roof+6)); glass.addQuadCurve(to:CGPoint(x:239,y:76),control:CGPoint(x:rear+15,y:roof+10)); glass.closeSubpath()
-            g.fill(glass,with:.color(Color(red:0.055,green:0.09,blue:0.12))); g.stroke(glass,with:.color(.white.opacity(0.26)),lineWidth:1)
-            var pillar=Path(); pillar.move(to:CGPoint(x:171,y:roof+6)); pillar.addLine(to:CGPoint(x:174,y:77))
-            g.stroke(pillar,with:.color(.white.opacity(0.22)),lineWidth:2)
-            var crease=Path(); crease.move(to:CGPoint(x:39,y:92)); crease.addQuadCurve(to:CGPoint(x:272,y:89),control:CGPoint(x:168,y:81))
-            g.stroke(crease,with:.color(.white.opacity(0.35)),style:StrokeStyle(lineWidth:1.4,lineCap:.round))
-            var sill=Path(); sill.move(to:CGPoint(x:97,y:114)); sill.addLine(to:CGPoint(x:225,y:114))
-            g.stroke(sill,with:.color(.black.opacity(0.36)),lineWidth:2)
-            for x in [CGFloat(79),CGFloat(246)] {
-                let tire=Path(ellipseIn:CGRect(x:x-19,y:baseline-19,width:38,height:38))
-                g.fill(tire,with:.color(.black)); g.stroke(tire,with:.color(.white.opacity(0.2)),lineWidth:1)
-                let rim=Path(ellipseIn:CGRect(x:x-11,y:baseline-11,width:22,height:22))
-                g.fill(rim,with:.color(Color(red:0.24,green:0.28,blue:0.33))); g.stroke(rim,with:.color(.white.opacity(0.45)),lineWidth:1)
-                for angle in stride(from:0.0,to:Double.pi*2,by:Double.pi/3) {
-                    var spoke=Path(); spoke.move(to:CGPoint(x:x,y:baseline))
-                    spoke.addLine(to:CGPoint(x:x+CGFloat(cos(angle))*9,y:baseline+CGFloat(sin(angle))*9))
-                    g.stroke(spoke,with:.color(.white.opacity(0.55)),lineWidth:1.2)
-                }
-            }
-            var light=Path(); light.move(to:CGPoint(x:33,y:94)); light.addLine(to:CGPoint(x:50,y:91))
-            g.stroke(light,with:.color(.white.opacity(0.85)),style:StrokeStyle(lineWidth:3,lineCap:.round))
-            var tail=Path(); tail.move(to:CGPoint(x:278,y:94)); tail.addLine(to:CGPoint(x:289,y:97))
-            g.stroke(tail,with:.color(accent),style:StrokeStyle(lineWidth:3,lineCap:.round))
+            var floor=Path();floor.move(to:CGPoint(x:26,y:138));floor.addLine(to:CGPoint(x:294,y:138))
+            g.stroke(floor,with:.color(.white.opacity(0.16)),lineWidth:1)
+            g.fill(Path(ellipseIn:CGRect(x:28,y:119,width:264,height:20)),with:.color(.black.opacity(0.58)))
+            let style=GarageBodyStyle.resolve(kind)
+            if style == .motorcycle {drawMotorcycle(g);return}
+            drawCar(g,style:style)
         }
+    }
+    private func drawCar(_ g:GraphicsContext,style:GarageBodyStyle) {
+        // Distinct fictional profiles, not licensed or estimated manufacturer geometry.
+        let profile:(CGFloat,CGFloat,CGFloat,CGFloat,CGFloat,CGFloat)
+        switch style {
+        case .coupe:profile=(59,143,189,240,81,119)
+        case .hatchback:profile=(43,124,228,257,78,119)
+        case .wagon:profile=(42,122,254,273,76,119)
+        case .suv:profile=(33,120,243,274,75,115)
+        case .truck:profile=(31,128,185,202,73,114)
+        case .van:profile=(26,97,263,282,75,119)
+        default:profile=(48,130,202,249,77,119)
+        }
+        let (roof,front,rear,end,shoulder,baseline)=profile
+        let wide=style == .suv || style == .truck
+        let hood:CGFloat=style == .van ? 52 : 87
+        let back:CGFloat=style == .hatchback ? 270 : 291
+        let frontWheel:CGFloat=style == .van ? 75 : 80
+        let rearWheel:CGFloat=back-43
+        var shell=Path()
+        shell.move(to:CGPoint(x:29,y:baseline-4))
+        shell.addQuadCurve(to:CGPoint(x:43,y:shoulder+9),control:CGPoint(x:25,y:shoulder+14))
+        shell.addLine(to:CGPoint(x:hood,y:shoulder))
+        shell.addQuadCurve(to:CGPoint(x:front,y:roof),control:CGPoint(x:front-13,y:roof+1))
+        shell.addLine(to:CGPoint(x:rear,y:roof))
+        shell.addQuadCurve(to:CGPoint(x:end,y:shoulder),control:CGPoint(x:rear+12,y:roof+4))
+        if style == .truck {
+            shell.addLine(to:CGPoint(x:end+5,y:shoulder+6));shell.addLine(to:CGPoint(x:back-8,y:shoulder+5))
+        } else {
+            shell.addQuadCurve(to:CGPoint(x:back-7,y:shoulder+9),control:CGPoint(x:back-8,y:shoulder+2))
+        }
+        shell.addQuadCurve(to:CGPoint(x:back,y:baseline-4),control:CGPoint(x:back+3,y:shoulder+16))
+        shell.addLine(to:CGPoint(x:back-3,y:baseline));shell.addLine(to:CGPoint(x:31,y:baseline));shell.closeSubpath()
+        g.fill(shell,with:.linearGradient(Gradient(colors:[paint,paint.opacity(0.85),paint.opacity(0.45)]),startPoint:CGPoint(x:0,y:roof),endPoint:CGPoint(x:0,y:baseline+7)))
+        g.stroke(shell,with:.color(.white.opacity(0.28)),lineWidth:1.2)
+        var glass=Path()
+        glass.move(to:CGPoint(x:hood+12,y:shoulder))
+        glass.addQuadCurve(to:CGPoint(x:front+3,y:roof+6),control:CGPoint(x:front-11,y:roof+8))
+        glass.addLine(to:CGPoint(x:rear-3,y:roof+6))
+        glass.addQuadCurve(to:CGPoint(x:end-8,y:shoulder),control:CGPoint(x:rear+7,y:roof+10));glass.closeSubpath()
+        g.fill(glass,with:.linearGradient(Gradient(colors:[Color(red:0.19,green:0.27,blue:0.34),Color(red:0.04,green:0.07,blue:0.12)]),startPoint:CGPoint(x:0,y:roof+4),endPoint:CGPoint(x:0,y:shoulder)))
+        g.stroke(glass,with:.color(.white.opacity(0.25)),lineWidth:1)
+        let span=rear-front
+        let columns: [CGFloat] = (style == .wagon || style == .van || style == .suv) ? [0.42,0.78] : [0.48]
+        for column in columns {
+            let x=front+span*column
+            var pillar=Path();pillar.move(to:CGPoint(x:x,y:roof+6));pillar.addLine(to:CGPoint(x:x+3,y:shoulder))
+            g.stroke(pillar,with:.color(Color(red:0.06,green:0.10,blue:0.15)),lineWidth:3.8)
+        }
+        var crease=Path();crease.move(to:CGPoint(x:39,y:shoulder+12));crease.addQuadCurve(to:CGPoint(x:back-15,y:shoulder+12),control:CGPoint(x:155,y:shoulder+5))
+        g.stroke(crease,with:.color(.white.opacity(0.35)),style:StrokeStyle(lineWidth:1.25,lineCap:.round))
+        var sill=Path();sill.move(to:CGPoint(x:frontWheel+21,y:baseline-3));sill.addLine(to:CGPoint(x:rearWheel-21,y:baseline-3))
+        g.stroke(sill,with:.color(.black.opacity(0.60)),style:StrokeStyle(lineWidth:wide ? 5:2,lineCap:.round))
+        for x in [front+30,rear-15] where x<back-30 {
+            var handle=Path();handle.move(to:CGPoint(x:x,y:shoulder+9));handle.addLine(to:CGPoint(x:x+10,y:shoulder+9))
+            g.stroke(handle,with:.color(.black.opacity(0.64)),style:StrokeStyle(lineWidth:2,lineCap:.round))
+        }
+        let radius:CGFloat=wide ? 23:19
+        for x in [frontWheel,rearWheel] {drawWheel(g,x:x,y:baseline,radius:radius)}
+        var light=Path();light.move(to:CGPoint(x:33,y:shoulder+16));light.addLine(to:CGPoint(x:53,y:shoulder+12))
+        g.stroke(light,with:.color(.white.opacity(0.95)),style:StrokeStyle(lineWidth:3,lineCap:.round))
+        var tail=Path();tail.move(to:CGPoint(x:back-20,y:shoulder+10));tail.addLine(to:CGPoint(x:back-5,y:shoulder+14))
+        g.stroke(tail,with:.color(accent),style:StrokeStyle(lineWidth:3,lineCap:.round))
+    }
+    private func drawWheel(_ g:GraphicsContext,x:CGFloat,y:CGFloat,radius:CGFloat) {
+        let tire=Path(ellipseIn:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2))
+        g.fill(tire,with:.color(.black));g.stroke(tire,with:.color(.white.opacity(0.22)),lineWidth:1)
+        let r=radius*0.60
+        let rim=Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2))
+        g.fill(rim,with:.color(Color(red:0.19,green:0.24,blue:0.31)));g.stroke(rim,with:.color(.white.opacity(0.49)),lineWidth:1)
+        for angle in stride(from:0.0,to:Double.pi*2,by:Double.pi/3) {
+            var spoke=Path();spoke.move(to:CGPoint(x:x,y:y));spoke.addLine(to:CGPoint(x:x+CGFloat(cos(angle))*r*0.83,y:y+CGFloat(sin(angle))*r*0.83))
+            g.stroke(spoke,with:.color(.white.opacity(0.60)),lineWidth:1.35)
+        }
+        g.fill(Path(ellipseIn:CGRect(x:x-3,y:y-3,width:6,height:6)),with:.color(.black.opacity(0.65)))
+    }
+    private func drawMotorcycle(_ g:GraphicsContext) {
+        let front=CGFloat(74),rear=CGFloat(245),axis=CGFloat(113)
+        drawWheel(g,x:front,y:axis,radius:24);drawWheel(g,x:rear,y:axis,radius:24)
+        var frame=Path()
+        frame.move(to:CGPoint(x:front,y:axis));frame.addLine(to:CGPoint(x:107,y:58));frame.addLine(to:CGPoint(x:172,y:103))
+        frame.addLine(to:CGPoint(x:rear,y:axis));frame.move(to:CGPoint(x:172,y:103));frame.addLine(to:CGPoint(x:212,y:76));frame.addLine(to:CGPoint(x:rear,y:axis))
+        g.stroke(frame,with:.color(.white.opacity(0.52)),style:StrokeStyle(lineWidth:4,lineCap:.round,lineJoin:.round))
+        var tank=Path()
+        tank.move(to:CGPoint(x:99,y:72));tank.addQuadCurve(to:CGPoint(x:157,y:48),control:CGPoint(x:121,y:39))
+        tank.addQuadCurve(to:CGPoint(x:193,y:72),control:CGPoint(x:179,y:51))
+        tank.addLine(to:CGPoint(x:173,y:89));tank.addLine(to:CGPoint(x:117,y:88));tank.closeSubpath()
+        g.fill(tank,with:.linearGradient(Gradient(colors:[paint,paint.opacity(0.48)]),startPoint:CGPoint(x:0,y:45),endPoint:CGPoint(x:0,y:92)))
+        g.stroke(tank,with:.color(.white.opacity(0.30)),lineWidth:1.2)
+        var seat=Path();seat.move(to:CGPoint(x:175,y:73));seat.addQuadCurve(to:CGPoint(x:226,y:67),control:CGPoint(x:194,y:64))
+        seat.addLine(to:CGPoint(x:240,y:72));seat.addLine(to:CGPoint(x:218,y:81));seat.addLine(to:CGPoint(x:175,y:81));seat.closeSubpath()
+        g.fill(seat,with:.color(Color(red:0.12,green:0.15,blue:0.20)))
+        g.stroke(seat,with:.color(.white.opacity(0.33)),lineWidth:1)
+        var fork=Path();fork.move(to:CGPoint(x:front,y:axis));fork.addLine(to:CGPoint(x:101,y:62));fork.addLine(to:CGPoint(x:114,y:45))
+        g.stroke(fork,with:.color(.white.opacity(0.64)),style:StrokeStyle(lineWidth:3,lineCap:.round))
+        var bar=Path();bar.move(to:CGPoint(x:97,y:45));bar.addLine(to:CGPoint(x:122,y:45));bar.addLine(to:CGPoint(x:129,y:51))
+        g.stroke(bar,with:.color(.white.opacity(0.52)),style:StrokeStyle(lineWidth:3,lineCap:.round))
+        g.fill(Path(roundedRect:CGRect(x:137,y:89,width:44,height:25),cornerRadius:5),with:.color(Color(red:0.29,green:0.34,blue:0.39)))
+        g.fill(Path(ellipseIn:CGRect(x:88,y:59,width:13,height:11)),with:.color(.white.opacity(0.9)))
+        var tail=Path();tail.move(to:CGPoint(x:227,y:73));tail.addLine(to:CGPoint(x:240,y:74))
+        g.stroke(tail,with:.color(accent),style:StrokeStyle(lineWidth:3,lineCap:.round))
     }
 }
 
+private struct GaragePhotoViewer:View {
+    let bytes:Data
+    let title:String
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        NavigationStack {
+            VStack(spacing:16) {
+                Spacer(minLength:0)
+                if let image=UIImage(data:bytes) {
+                    Image(uiImage:image).resizable().scaledToFit()
+                        .accessibilityLabel("Full photo of \(title)").accessibilityIdentifier("garage-full-photo")
+                } else {
+                    ContentUnavailableView("Photo unavailable",systemImage:"photo",
+                        description:Text("Choose a replacement in vehicle details."))
+                }
+                Spacer(minLength:0)
+                VStack(spacing:6) {
+                    Text(title).font(.headline).lineLimit(2)
+                    Label("Stored only on this phone",systemImage:"lock.fill")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(.bottom,16)
+            }.padding(16).frame(maxWidth:.infinity,maxHeight:.infinity)
+                .background(Color(red:0.045,green:0.055,blue:0.075))
+                .navigationTitle("Vehicle photo").navigationBarTitleDisplayMode(.inline)
+                .toolbar {ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
+        }.preferredColorScheme(.dark)
+    }
+}
 
 private enum GaragePage:String,CaseIterable { case overview="Overview",service="Service",history="History" }
 private struct GarageVehicleDetail:View {
@@ -259,6 +394,7 @@ private struct GarageVehicleDetail:View {
     @State private var maintenanceEdit:MaintenanceEntry?
     @State private var removingVehicle=false
     @State private var showShared=false
+    @State private var showPhoto=false
     @State private var removingMaintenance:MaintenanceEntry?
     let id:UUID
     let onCrew:()->Void
@@ -292,6 +428,9 @@ private struct GarageVehicleDetail:View {
                     .sheet(item:$editing){VehicleEditor(car:$0)}
                     .sheet(item:$maintenanceEdit){MaintenanceEditor(entry:$0,vehicleID:id)}
                     .sheet(isPresented:$showShared){SocialGarageView()}
+                    .fullScreenCover(isPresented:$showPhoto){
+                        if let bytes=car.photo {GaragePhotoViewer(bytes:bytes,title:car.name)}
+                    }
                     .confirmationDialog("Remove this vehicle?",isPresented:$removingVehicle,titleVisibility:.visible) {
                         Button("Remove vehicle",role:.destructive){
                             app.removeVehicle(id)
@@ -314,6 +453,16 @@ private struct GarageVehicleDetail:View {
     @ViewBuilder private func overview(_ car:Vehicle,record:VehicleGarageSnapshot)->some View {
         VStack(alignment:.leading,spacing:0) {
             GarageArtwork(car:car,large:true).frame(height:165)
+                .overlay(alignment:.bottomTrailing){
+                    Button {
+                        if car.photo != nil{showPhoto=true}else{editing=car}
+                    } label:{
+                        Label(car.photo != nil ? "View photo":"Add photo",systemImage:car.photo != nil ? "arrow.up.left.and.arrow.down.right":"photo.badge.plus")
+                            .font(.caption.weight(.semibold)).padding(.horizontal,11).frame(minHeight:44)
+                            .foregroundStyle(.white).background(Color.black.opacity(0.78),in:Capsule())
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain).accessibilityIdentifier("garage-view-photo").padding(9)
+                }
             VStack(alignment:.leading,spacing:12) {
                 HStack(alignment:.top) {
                     VStack(alignment:.leading,spacing:5) {
@@ -502,6 +651,7 @@ struct VehicleEditor:View {
     @State private var photo:PhotosPickerItem?
     @State private var photoError=false
     @State private var loading=false
+    @State private var showingPhoto=false
     @State private var initialized=false
     @State private var odometer=""
     @State private var initialOdometer=""
@@ -513,12 +663,53 @@ struct VehicleEditor:View {
                     TextField("Manufacturer",text:$car.make)
                     TextField("Model",text:$car.model)
                     TextField("Model year",text:$car.year).keyboardType(.numberPad)
-                    TextField("Trim",text:$car.trim);TextField("Vehicle type",text:$car.kind)
+                    TextField("Trim",text:$car.trim)
+                    TextField("Vehicle type",text:$car.kind)
+                    Menu {
+                        ForEach(GarageBodyStyle.allCases,id:\.self){style in
+                            Button(style.rawValue){car.kind=style.rawValue}
+                        }
+                    } label:{
+                        HStack{
+                            Label("Choose body style",systemImage:"car.side").lineLimit(2)
+                            Spacer();Image(systemName:"chevron.up.chevron.down").font(.caption)
+                        }
+                    }.accessibilityIdentifier("garage-body-style")
                 }
                 Section("Appearance") {
                     GarageArtwork(car:car,large:true).frame(height:150).clipShape(RoundedRectangle(cornerRadius:8))
                         .listRowInsets(EdgeInsets(top:10,leading:10,bottom:10,trailing:10))
-                    TextField("Color",text:$car.color)
+                    if car.photo != nil {
+                        Picker("Photo display",selection:Binding(get:{car.fitsPhoto},set:{car.photoPresentation=$0 ? "fit":nil})){
+                            Text("Fill frame").tag(false)
+                            Text("Fit photo").tag(true)
+                        }.pickerStyle(.segmented).accessibilityIdentifier("garage-photo-framing")
+                        Button{showingPhoto=true}label:{
+                            Label("View full photo",systemImage:"arrow.up.left.and.arrow.down.right")
+                        }.accessibilityIdentifier("garage-preview-photo")
+                    }
+                    PhotosPicker(selection:$photo,matching:.images) {
+                        Label(car.photo != nil ? "Replace photo":"Choose photo",systemImage:"photo.on.rectangle")
+                    }.accessibilityIdentifier("garage-pick-photo")
+                    if loading{ProgressView("Preparing photo…").font(.footnote)}
+                    if car.photo != nil {
+                        Button("Remove photo",role:.destructive){
+                            car.photo=nil;car.photoPresentation=nil;photo=nil;loading=false;photoError=false
+                        }.accessibilityIdentifier("garage-remove-photo")
+                    }
+                    if photoError {Text("Couldn't prepare this image. Try a smaller photo; your previous image was kept.").font(.footnote).foregroundStyle(.secondary)}
+                    Text("Your photo stays on this phone and is never added to Crew cards. Fit shows the whole image; Fill crops only the display, not your stored image.").font(.footnote)
+                }
+                Section("Paint") {
+                    HStack {
+                        Circle().fill(GaragePaint.resolve(car.color)).frame(width:24,height:24)
+                            .overlay{Circle().strokeBorder(Color.secondary.opacity(0.35),lineWidth:1)}
+                            .accessibilityHidden(true)
+                        TextField("Color",text:$car.color).accessibilityIdentifier("garage-paint-name")
+                    }
+                    ColorPicker("Custom color",selection:Binding(get:{GaragePaint.resolve(car.color)},set:{
+                        if let color=GaragePaint.hex($0){car.color=color}
+                    }),supportsOpacity:false).accessibilityIdentifier("garage-custom-paint")
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:8) {
                             ForEach(GaragePaint.all){ swatch in
@@ -533,10 +724,7 @@ struct VehicleEditor:View {
                             }
                         }
                     }
-                    if car.photo != nil {Button("Remove photo",role:.destructive){car.photo=nil;photo=nil;loading=false;photoError=false}}
-                    PhotosPicker(loading ? "Preparing photo…":"Choose photo",selection:$photo,matching:.images)
-                    if photoError {Text("Couldn't prepare this image. Try a smaller photo; your previous image was kept.").font(.footnote).foregroundStyle(.secondary)}
-                    Text("A generic studio illustration is used until you choose a photo. Photos stay on this phone and are not included in shared Crew cards.").font(.footnote)
+                    Text("Paint and body style personalize the original studio illustration. Your name, custom color and photo are independent of one another.").font(.footnote)
                 }
                 Section("Odometer (optional)") {
                     TextField("Manual reading (\(app.prefs.units.distanceLabel))",text:$odometer).keyboardType(.decimalPad)
@@ -577,6 +765,8 @@ struct VehicleEditor:View {
                     }
                 }.onAppear {
                     if !initialized{odometer=odoInput(car.odometerMeters,units:app.prefs.units);initialOdometer=odometer;initialized=true}
+                }.fullScreenCover(isPresented:$showingPhoto){
+                    if let bytes=car.photo{GaragePhotoViewer(bytes:bytes,title:car.name)}
                 }.task(id:photo) {
                     guard let photo else {loading=false;return}
                     loading=true;photoError=false
@@ -605,8 +795,10 @@ private final class GaragePhotoFile:Transferable,@unchecked Sendable {
             let properties=try received.file.resourceValues(forKeys:[.fileSizeKey])
             guard let size=properties.fileSize,size>0,size<=64*1024*1024 else{throw GaragePhotoError.tooLarge}
             let staged=FileManager.default.temporaryDirectory.appendingPathComponent("veloq-photo-\(UUID().uuidString).image")
-            do{try FileManager.default.copyItem(at:received.file,to:staged)}
-            catch{try? FileManager.default.removeItem(at:staged);throw error}
+            do{
+                try FileManager.default.copyItem(at:received.file,to:staged)
+                try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:staged.path)
+            } catch{try? FileManager.default.removeItem(at:staged);throw error}
             return GaragePhotoFile(url:staged)
         }
     }
@@ -673,6 +865,24 @@ private struct MaintenanceEditor:View {
         car.engine="2.0L turbo";car.power="260 hp";car.torque="310 Nm";car.drivetrain="RWD";car.transmission="6-speed manual"
         car.odometerMeters=42_500_000;car.privateNotes="Synthetic garage fixture"
         car.specifications=[VehicleSpecification(name:"Wheels",value:"18 inch")]
+        if ProcessInfo.processInfo.arguments.contains("-ui-garage-photo-fixture") {
+            // A synthetic portrait asset, passed through the actual import encoder.
+            // Never access a simulator's real Photos library for this test.
+            let image=UIGraphicsImageRenderer(size:CGSize(width:96,height:192)).image{c in
+                c.cgContext.setFillColor(UIColor(red:0.12,green:0.24,blue:0.45,alpha:1).cgColor)
+                c.cgContext.fill(CGRect(x:0,y:0,width:96,height:192))
+                c.cgContext.setFillColor(UIColor(red:0.92,green:0.26,blue:0.19,alpha:1).cgColor)
+                c.cgContext.fill(CGRect(x:12,y:12,width:72,height:72))
+                c.cgContext.setFillColor(UIColor(red:0.81,green:0.89,blue:0.72,alpha:1).cgColor)
+                c.cgContext.fill(CGRect(x:12,y:100,width:72,height:80))
+            }
+            if let png=image.pngData(){
+                let url=FileManager.default.temporaryDirectory.appendingPathComponent("veloq-qa-\(UUID().uuidString).png")
+                defer{try? FileManager.default.removeItem(at:url)}
+                try? png.write(to:url,options:.atomic)
+                car.photo=try? garageJPEG(url)
+            }
+        }
         var second=Vehicle();second.nickname="Weekender";second.make="Juniper";second.model="Touring";second.kind="Wagon";second.color="Sage"
         guard app.saveVehicle(car),app.saveVehicle(second) else{return}
         var service=MaintenanceEntry();service.title="Oil and filter";service.date=Date().addingTimeInterval(-86400*8)

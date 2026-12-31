@@ -66,6 +66,19 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
     assert info["DTPlatformName"] == "iphoneos"
     assert info["MinimumOSVersion"] == "17.0"
     assert info["UIDeviceFamily"] == [1]
+    # A compiled icon is required; the source artwork is supplied by the user.
+    primary_icon = info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
+    assert primary_icon.get("CFBundleIconName") == "AppIcon", "AppIcon not registered"
+    assert "AppIcon60x60" in primary_icon.get("CFBundleIconFiles", []), "AppIcon iPhone entry missing"
+    icon = app / "AppIcon60x60@2x.png"
+    assert icon.is_file() and icon.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), "Compiled iPhone icon missing"
+    assert (app / "Assets.car").is_file(), "Compiled asset catalog missing"
+    # Xcode emits this directory when it extracts the app intents metadata.
+    # Its presence does not prove that Siri registers a free-sideload install.
+    intent_dirs = [item for item in app.iterdir() if item.is_dir() and item.name.lower() == "metadata.appintents"]
+    assert len(intent_dirs) == 1, "App Intents metadata directory missing"
+    intent_files = [item for item in intent_dirs[0].rglob("*") if item.is_file()]
+    assert any(item.stat().st_size > 0 for item in intent_files), "App Intents metadata missing"
     assert not info.get("NSAppTransportSecurity", {}).get("NSExceptionDomains")
     assert not info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads")
     assert "CPTemplateApplicationSceneSessionRoleApplication" not in str(info)
@@ -83,8 +96,8 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
     for sentinel in (b"native-live.json", b"-qa-native-receiver", b"NativeLocationProbeView", b"CarPlayLogbookScene"):
         assert sentinel not in binary, f"Debug or optional CarPlay code present: {sentinel!r}"
 
-    # A locally updated ActivityKit widget extension requires ordinary extension
-    # signing at installation, not a CarPlay entitlement or App Group.
+    # The shared WidgetKit extension includes launchers and a locally updated
+    # Live Activity; ordinary extension signing, no CarPlay/App Group entitlement.
     extension = app / "PlugIns/VeloqDriveActivity.appex"
     assert extension.is_dir(), "Drive Activity extension not embedded"
     assert list((app / "PlugIns").glob("*.appex")) == [extension], "Unexpected extensions"
@@ -147,6 +160,10 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
         assert all(name == "Payload/" or name.startswith(root) for name in names)
         assert root + "Info.plist" in names and root + executable in names
         assert archive.read(root + executable) == binary
+        assert archive.read(root + icon.name) == icon.read_bytes()
+        assert archive.read(root + "Assets.car") == (app / "Assets.car").read_bytes()
+        for member in intent_files:
+            assert archive.read(root + member.relative_to(app).as_posix()) == member.read_bytes()
         assert archive.read(framework_root + "MapLibre") == framework_binary
         assert archive.read(extension_root + "Info.plist") == (extension / "Info.plist").read_bytes()
         assert archive.read(extension_root + extension_executable) == extension_binary
@@ -170,6 +187,8 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
         "carPlay": False,  # No entitled CarPlay template application.
         "carPlayLiveActivities": True,  # iOS 26 presentation; hardware not tested here.
         "widgetExtensionEmbedded": True,
+        "appIntentsMetadataEmbedded": True,  # Siri invocation not tested here.
+        "appIconSHA256": hashlib.sha256(icon.read_bytes()).hexdigest(),
         "widgetBundleIdentifier": extension_info["CFBundleIdentifier"],
         "widgetArchitecture": "arm64",
         "widgetRequiresSigningBeforeInstallation": True,

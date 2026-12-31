@@ -44,6 +44,25 @@ final class ProgressionFlowTests: XCTestCase {
         overviewShot.lifetime = .keepAlways
         add(overviewShot)
 
+        app.buttons["Recaps"].tap()
+        XCTAssertTrue(find("recap-current-distance", in: app).waitForExistence(timeout: 8))
+        let weekly = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        weekly.name = "progression-weekly-recap"
+        weekly.lifetime = .keepAlways
+        add(weekly)
+        app.buttons["Month"].tap()
+        XCTAssertEqual(find("recap-period-heading", in: app).label, "MONTH TO DATE")
+        XCTAssertTrue(find("recap-period-range", in: app).waitForExistence(timeout: 8))
+        // The fixture is relative to the current date, so the current-month
+        // count can be zero at a real month boundary. At most four qualify.
+        let count = find("recap-current-trips", in: app)
+        XCTAssertTrue(count.waitForExistence(timeout: 8))
+        XCTAssertTrue((0...4).contains(Int(count.value as? String ?? "") ?? -1))
+        let monthly = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        monthly.name = "progression-monthly-recap"
+        monthly.lifetime = .keepAlways
+        add(monthly)
+
         app.buttons["Badges"].tap()
         let first = find("progression-achievement-first-outing", in: app)
         XCTAssertTrue(first.waitForExistence(timeout: 8))
@@ -88,6 +107,13 @@ final class ProgressionFlowTests: XCTestCase {
         app.buttons["Open dashboard"].tap()
         openRecord(app)
         XCTAssertEqual(find("progression-milestones", in: app).value as? String, "0 of 9")
+        app.buttons["Recaps"].tap()
+        XCTAssertTrue(find("recap-current-distance", in: app).waitForExistence(timeout: 8))
+        XCTAssertEqual(find("recap-current-trips", in: app).value as? String, "0")
+        XCTAssertEqual(find("recap-current-distance", in: app).value as? String, "0.0 km")
+        app.buttons["Month"].tap()
+        XCTAssertTrue(find("recap-empty-period", in: app).waitForExistence(timeout: 8))
+        XCTAssertEqual(find("recap-current-trips", in: app).value as? String, "0")
         app.buttons["Vehicles"].tap()
         XCTAssertTrue(app.staticTexts["No vehicles on record"].waitForExistence(timeout: 8))
         app.buttons["Badges"].tap()

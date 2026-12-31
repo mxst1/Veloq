@@ -285,4 +285,41 @@ final class GarageTests: XCTestCase {
         XCTAssertTrue(opted.route.isEmpty)
     }
 
+    func testPhotoPresentationAndCustomPaintRoundTripWithoutChangingAsset() throws {
+        let (folder,url)=try scratch()
+        defer {try? FileManager.default.removeItem(at:folder)}
+        let id=UUID(), oldPhoto=Data("synthetic legacy bytes".utf8)
+        try seedLegacy(url,id:id,photo:oldPhoto)
+        do{
+            let book=try Logbook(url:url)
+            var car=try XCTUnwrap(try book.vehicles().first(where:{$0.id==id}))
+            XCTAssertNil(car.photoPresentation)
+            XCTAssertFalse(car.fitsPhoto)
+            car.photoPresentation="fit"
+            car.color="#23C5AF"
+            car.kind="Pickup"
+            try book.saveVehicleProfile(car)
+        }
+        let book=try Logbook(url:url)
+        var car=try XCTUnwrap(try book.vehicles().first(where:{$0.id==id}))
+        XCTAssertEqual(car.id,id)
+        XCTAssertTrue(car.fitsPhoto)
+        XCTAssertEqual(car.color,"#23C5AF")
+        XCTAssertEqual(car.kind,"Pickup")
+        XCTAssertEqual(car.photo,oldPhoto)
+        car.photoPresentation="unknown-future-value"
+        try book.saveVehicleProfile(car)
+        car=try XCTUnwrap(try book.vehicles().first(where:{$0.id==id}))
+        XCTAssertFalse(car.fitsPhoto)
+        XCTAssertEqual(car.photo,oldPhoto)
+        car.photoPresentation=nil
+        car.photo=nil
+        try book.saveVehicleProfile(car)
+        let removed=try XCTUnwrap(try book.vehicles().first(where:{$0.id==id}))
+        XCTAssertNil(removed.photo)
+        XCTAssertNil(removed.photoPresentation)
+        XCTAssertEqual(removed.color,"#23C5AF")
+        XCTAssertEqual(removed.id,id)
+    }
+
 }

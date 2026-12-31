@@ -86,6 +86,9 @@ struct Preferences: Codable {
     var animations = true
     // Explicit local presentation consent, never inferred from map/appearance.
     var driveLiveActivityEnabled = false
+    // Persistent foreground detection is explicit, local-only, and opt-in.
+    var autoDriveEnabled = false
+    var energySavingEnabled = true
     var activeVehicle: UUID?
 
     var usesExternalMapTiles: Bool { onboarded && map.isCustom && externalMapTilesAllowed == true }
@@ -120,11 +123,13 @@ struct Preferences: Codable {
         animations = try c.decodeIfPresent(Bool.self, forKey: .animations) ?? animations
         // A malformed or missing new field must neither opt in nor erase legacy settings.
         driveLiveActivityEnabled = (try? c.decode(Bool.self, forKey: .driveLiveActivityEnabled)) ?? false
+        autoDriveEnabled = (try? c.decode(Bool.self, forKey: .autoDriveEnabled)) ?? false
+        energySavingEnabled = (try? c.decode(Bool.self, forKey: .energySavingEnabled)) ?? true
         activeVehicle = try c.decodeIfPresent(UUID.self, forKey: .activeVehicle)
     }
 
     private enum CodingKeys: String, CodingKey {
         case onboarded, units, theme, tint, dial, widgets, map, mapDistance, boldRoute,
-             routeAccent, externalMapTilesAllowed, headingUp, haptics, animations, driveLiveActivityEnabled, activeVehicle
+             routeAccent, externalMapTilesAllowed, headingUp, haptics, animations, driveLiveActivityEnabled, autoDriveEnabled, energySavingEnabled, activeVehicle
     }
 }

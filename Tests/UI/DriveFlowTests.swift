@@ -260,4 +260,68 @@ final class DriveFlowTests: XCTestCase {
     // scripts/receiver-simulation.py; XCTest on hosted simulators has failed
     // to deliver system location overrides to the app. This suite maintains
     // permission and history-control coverage without injected native fixes.
+
+    @MainActor func testGaragePhotoPresentationAndPaintPersistence() {
+        let app=XCUIApplication()
+        app.launchArguments=["-ui-isolated","-ui-garage-fixture","-ui-garage-photo-fixture"]
+        app.launchEnvironment["VELOQ_TEST_ID"]=UUID().uuidString
+        app.launch();openAppleDashboard(app)
+        app.tabBars.buttons["Garage"].tap()
+        func element(_ id:String)->XCUIElement {
+            app.descendants(matching:.any).matching(identifier:id).firstMatch
+        }
+        func reveal(_ item:XCUIElement,down:Bool=true) {
+            // Fully visible midpoint, bounded slow drags avoid overshooting a lazy Form row.
+            let area=app.frame.insetBy(dx:0,dy:105)
+            func visible()->Bool {
+                item.exists && item.isHittable &&
+                    item.frame.midY>=area.minY+12 && item.frame.midY<=area.maxY-12
+            }
+            for _ in 0..<18 {
+                if visible(){return}
+                let a=app.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:down ? 0.70:0.46))
+                let b=app.coordinate(withNormalizedOffset:CGVector(dx:0.08,dy:down ? 0.46:0.70))
+                a.press(forDuration:0.05,thenDragTo:b,withVelocity:.slow,thenHoldForDuration:0.08)
+            }
+            XCTAssertTrue(visible(),"Could not reveal \(item.debugDescription)")
+        }
+        func openNightshift() {
+            let open=element("garage-open-Nightshift")
+            XCTAssertTrue(open.waitForExistence(timeout:8));reveal(open);open.tap()
+            XCTAssertTrue(app.navigationBars["Nightshift"].waitForExistence(timeout:8))
+        }
+        func openEdit() {
+            let edit=element("garage-edit");reveal(edit,down:false);edit.tap()
+            XCTAssertTrue(app.navigationBars["Vehicle details"].waitForExistence(timeout:8))
+        }
+        func finishEdit() {
+            app.navigationBars["Vehicle details"].buttons["Save"].tap()
+            XCTAssertTrue(app.navigationBars["Nightshift"].waitForExistence(timeout:8))
+        }
+        openNightshift()
+        let viewPhoto=element("garage-view-photo");reveal(viewPhoto);viewPhoto.tap()
+        XCTAssertTrue(app.navigationBars["Vehicle photo"].waitForExistence(timeout:8))
+        XCTAssertTrue(element("garage-full-photo").exists)
+        shot("garage-full-local-photo")
+        app.navigationBars["Vehicle photo"].buttons["Done"].tap()
+        openEdit()
+        let fill=app.segmentedControls.buttons["Fill frame"]
+        let fit=app.segmentedControls.buttons["Fit photo"]
+        reveal(fit);XCTAssertTrue(fill.isSelected);fit.tap()
+        XCTAssertTrue(fit.isSelected)
+        shot("garage-fit-photo")
+        let paint=element("garage-paint-Copper");reveal(paint);paint.tap()
+        let name=element("garage-paint-name")
+        reveal(name,down:false);XCTAssertEqual(name.value as? String,"Copper")
+        finishEdit()
+        // Relaunch isolated database, proving the display choice and color persisted.
+        app.terminate();app.launch();app.tabBars.buttons["Garage"].tap();openNightshift()
+        openEdit();reveal(fit);XCTAssertTrue(fit.isSelected)
+        reveal(name);XCTAssertEqual(name.value as? String,"Copper")
+        let remove=element("garage-remove-photo");reveal(remove,down:false);remove.tap()
+        let removed=XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:fit)
+        XCTAssertEqual(XCTWaiter.wait(for:[removed],timeout:5),.completed)
+        finishEdit()
+        XCTAssertEqual(element("garage-view-photo").label,"Add photo")
+    }
 }

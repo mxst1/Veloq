@@ -19,6 +19,7 @@ struct VeloqApp: App {
             return
         }
         #endif
+        VeloqShortcuts.updateAppShortcutParameters()
         #if VELOQ_CARPLAY
         _recorder = StateObject(wrappedValue: CarPlayLogbook.recorder)
         #else
@@ -51,6 +52,8 @@ struct Root: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.openURL) var openURL
     @State private var tab = SectionTab.home
+    @State private var shortcutRecaps = false
+    @ObservedObject private var shortcutNavigation = ShortcutNavigation.shared
     @StateObject private var social = SocialStore()
     var body: some View {
         let prefs = app.prefs
@@ -62,7 +65,10 @@ struct Root: View {
             }
             #endif
             TabView(selection: $tab) {
-                NavigationStack { HomeView(tab: $tab) }.tabItem { Label("Home", systemImage: "gauge.with.dots.needle.50percent") }.tag(SectionTab.home)
+                NavigationStack {
+                    HomeView(tab: $tab)
+                        .navigationDestination(isPresented: $shortcutRecaps) { ProgressionView(showRecaps: true) }
+                }.tabItem { Label("Home", systemImage: "gauge.with.dots.needle.50percent") }.tag(SectionTab.home)
                 NavigationStack { Cockpit() }.tabItem { Label("Drive", systemImage: "steeringwheel") }.tag(SectionTab.drive)
                 NavigationStack { HistoryView() }.tabItem { Label("History", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }.tag(SectionTab.history)
                 NavigationStack { GarageView(onCrew:{ tab = .social }) }.tabItem { Label("Garage", systemImage: "car.2") }.tag(SectionTab.garage)
@@ -74,8 +80,18 @@ struct Root: View {
             .transaction { if reduceMotion || !prefs.animations { $0.animation = nil } }
             .onAppear { if app.current != nil { tab = .drive } }
             .onChange(of: app.current?.id) { old, new in if old == nil && new != nil { tab = .drive } }
-            .onOpenURL { url in if let code = SocialInvite.code(from: url) { tab = .social; social.receiveInvite(code) } }
-            .onChange(of: phase) { _, new in if new == .background { app.checkpoint() } }
+            .onOpenURL { url in
+                if let destination = ShortcutDestination.from(url) {
+                    openShortcut(destination)
+                } else if let code = SocialInvite.code(from: url) {
+                    tab = .social; social.receiveInvite(code)
+                }
+            }
+            .onChange(of: shortcutNavigation.pending, initial: true) { _, pending in
+                guard pending != nil, !app.laboratory else { return }
+                if let destination = shortcutNavigation.consume() { openShortcut(destination) }
+            }
+            .onChange(of: phase, initial: true) { _, new in app.sceneChanged(new) }
             .fullScreenCover(isPresented: Binding(get: { !app.prefs.onboarded }, set: { _ in })) { Welcome().environment(\.palette, p) }
             .alert("Location access needed", isPresented: $app.denied) {
                 Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
@@ -84,6 +100,25 @@ struct Root: View {
             .alert("Drive log", isPresented: Binding(get: { app.message != nil }, set: { if !$0 { app.message = nil } })) {
                 Button("OK") { app.message = nil }
             } message: { Text(app.message ?? "") }
+    }
+
+    private func openShortcut(_ destination: ShortcutDestination) {
+        guard !app.laboratory else { return }
+        // Do not pull the driver away from the live console or approve a
+        // detected trip. These routes change UI only; no recorder methods.
+        if app.current?.state == .recording {
+            tab = .drive
+            return
+        }
+        if destination != .recaps { shortcutRecaps = false }
+        switch destination {
+        case .drive: tab = .drive
+        case .garage: tab = .garage
+        case .history: tab = .history
+        case .recaps:
+            tab = .home
+            shortcutRecaps = true
+        }
     }
 }
 

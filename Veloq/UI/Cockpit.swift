@@ -71,7 +71,8 @@ struct Cockpit: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Caption("Drive console").foregroundStyle(p.muted)
-                        Text((app.current.map { $0.vehicleName.nonempty ?? "Open drive" }) ?? app.vehicle?.name ?? "Open drive").font(.title2.bold())
+                        Text(app.current?.automaticCandidate == true ? "Detected trip" :
+                             ((app.current.map { $0.vehicleName.nonempty ?? "Open drive" }) ?? app.vehicle?.name ?? "Open drive")).font(.title2.bold())
                     }
                     Spacer()
                     if app.current == nil {
@@ -82,7 +83,9 @@ struct Cockpit: View {
                     let point = app.fresh(clock.date)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
-                            Label(app.current?.state == .recording ? "Recording" : app.current == nil ? "Standby" : "Paused",
+                            Label(app.current?.automaticCandidate == true ?
+                                  (app.current?.state == .recording ? "Private draft" : "Review pending") :
+                                  (app.current?.state == .recording ? "Recording" : app.current == nil ? "Standby" : "Paused"),
                                   systemImage: app.current?.state == .recording ? "record.circle" : "circle.dashed")
                                 .foregroundStyle(p.accent)
                             Spacer()
@@ -102,6 +105,20 @@ struct Cockpit: View {
                     PrimaryAction(title: app.waiting ? "Waiting for permission" : "Start recording", icon: "record.circle", action: app.startOrResume)
                         .disabled(app.waiting || !app.storeReady)
                     DriveStartOptions()
+                } else if let drive = app.current, drive.automaticCandidate == true {
+                    if drive.state == .paused {
+                        AutomaticDriveReview(drive: drive)
+                    } else {
+                        Label("Detected motion · private draft", systemImage: "lock.shield")
+                            .font(.headline)
+                        Text("No sharing, map tiles or history yet. Veloq pauses for review after a sustained stop. If you are a passenger, pause and discard when safe.")
+                            .font(.footnote).foregroundStyle(p.muted)
+                        PrimaryAction(title: "Pause detected trip", icon: "pause.fill", action: app.pause)
+                    }
+                    if app.reducedAccuracy {
+                        Text("Precise Location is off. The recorded route may be incomplete.")
+                            .font(.footnote).foregroundStyle(p.muted)
+                    }
                 } else {
                     if app.reducedAccuracy {
                         Button("Enable Precise Location in Settings") {

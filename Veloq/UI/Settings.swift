@@ -41,6 +41,12 @@ struct SettingsView: View {
                         Text("Off by default. On your next ordinary drive, show recorded distance, elapsed time and recording status on supported iOS 26 CarPlay dashboards and the iPhone Lock Screen or Dynamic Island. Others nearby may see those totals. No route, location, speed or vehicle name is shown. Pause, finish or turn this off to remove the card. iOS controls availability.")
                     }
                 }
+                if !app.laboratory {
+                    Section("Recording") {
+                        NavigationLink("Automatic drives") { AutomaticDriveSettings() }
+                            .accessibilityIdentifier("automatic-driving-settings")
+                    }
+                }
                 Section("Feedback") {
                     Toggle("Selection haptics", isOn: $app.prefs.haptics)
                     Toggle("Interface animations", isOn: $app.prefs.animations)
