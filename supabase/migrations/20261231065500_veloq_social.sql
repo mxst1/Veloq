@@ -216,7 +216,7 @@ declare
   p veloq_private.parties%rowtype; live_row veloq_private.live%rowtype;
   sharing boolean; lat_v double precision; lon_v double precision; fix_v double precision;
   old veloq_private.summaries%rowtype; saved veloq_private.summaries%rowtype;
-  vid uuid; base numeric; rev bigint; cursor_v bigint; items jsonb; next_cursor bigint; more boolean;
+  vid uuid; base numeric; new_rev bigint; cursor_v bigint; items jsonb; next_cursor bigint; more boolean;
   status_code text; msg text; bucket text; limit_n integer; interval_n integer;
 begin
   perform set_config('response.status','200',true);
@@ -325,18 +325,18 @@ begin
       perform veloq_private.require(target is not null and target<>uid,'400','No eligible account with that handle.');
       lo:=least(uid,target); hi:=greatest(uid,target);
       perform veloq_private.require(not exists(select 1 from veloq_private.friends f where f.a=lo and f.b=hi),'409','Friendship or request already exists.');
-      perform veloq_private.require((select count(*) from veloq_private.friends where a=uid or b=uid)<250 and
-        (select count(*) from veloq_private.friends where a=target or b=target)<250,'409','Friend list is full.');
+      perform veloq_private.require((select count(*) from veloq_private.friends f where f.a=uid or f.b=uid)<250 and
+        (select count(*) from veloq_private.friends f where f.a=target or f.b=target)<250,'409','Friend list is full.');
       insert into veloq_private.friends values(lo,hi,uid,false); return '{}'::jsonb;
     end if;
     if method='POST' and p_path='friends/accept' then
       perform veloq_private.fields(b,array['id']); target:=veloq_private.uuid_value(veloq_private.text_value(b,'id',36,36));
-      update veloq_private.friends set accepted=true where a=least(uid,target) and b=greatest(uid,target) and sender=target and not accepted;
+      update veloq_private.friends f set accepted=true where f.a=least(uid,target) and f.b=greatest(uid,target) and f.sender=target and not f.accepted;
       perform veloq_private.require(found,'404','Incoming request not found.'); return '{}'::jsonb;
     end if;
     if method='DELETE' and cardinality(route)=2 and route[1]='friends' then
       perform veloq_private.fields(b,array[]::text[]); target:=veloq_private.uuid_value(route[2]);
-      delete from veloq_private.friends where a=least(uid,target) and b=greatest(uid,target); return '{}'::jsonb;
+      delete from veloq_private.friends f where f.a=least(uid,target) and f.b=greatest(uid,target); return '{}'::jsonb;
     end if;
     if route[1]='parties' then
       select m.party into cur from veloq_private.members m join veloq_private.parties w on w.id=m.party where m.user_id=uid and w.expires_at>now_s;
@@ -415,12 +415,12 @@ begin
       perform veloq_private.require(method<>'DELETE' or old.id is not null,'404','Summary not found.');
       perform veloq_private.require(old.id is not null or (select count(*) from veloq_private.summaries where owner=uid)<10000,'409','Summary quota reached.');
       if method='DELETE' and old.deleted then return veloq_private.summary_json(old); end if;
-      select coalesce(max(s.rev),0)+1 into rev from veloq_private.summaries s where s.owner=uid;
+      select coalesce(max(s.rev),0)+1 into new_rev from veloq_private.summaries s where s.owner=uid;
       if method='PUT' then
         fix_v:=veloq_private.numeric_value(b,'startedAt',0,4102444800);
         lat_v:=veloq_private.numeric_value(b,'durationS',0,7776000); lon_v:=veloq_private.numeric_value(b,'distanceM',0,40000000);
       else fix_v:=null;lat_v:=null;lon_v:=null; end if;
-      insert into veloq_private.summaries values(uid,vid,rev,method='DELETE',fix_v,lat_v,lon_v)
+      insert into veloq_private.summaries values(uid,vid,new_rev,method='DELETE',fix_v,lat_v,lon_v)
       on conflict(owner,id) do update set rev=excluded.rev,deleted=excluded.deleted,start_at=excluded.start_at,duration_s=excluded.duration_s,distance_m=excluded.distance_m
       returning * into saved;
       return veloq_private.summary_json(saved);
