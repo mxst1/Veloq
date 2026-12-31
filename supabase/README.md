@@ -9,11 +9,14 @@ drives. Never copy SQLite test accounts into Auth or commit credentials.
 1. Create an owner-approved free Supabase project. Record its **project URL and
    public publishable key only** for the app. Never ship the secret/service_role
    key, database password or admin credentials. Use the project's HTTPS URL.
-2. Enable email/password authentication with **email confirmation**; do not
-   enable anonymous login or disable confirmation to bypass rate limits. The
-   built-in email delivery has limits: for a beta, arrange an authorized way for
-   intended testers to receive their confirmation emails or configure authorized
-   SMTP separately. Do not turn on paid services without owner approval.
+2. For this **invite-only beta**, keep email/password authentication on and
+   public self-registration and anonymous login off. Provision separate
+   authorized tester accounts through the operator's managed Auth flow. The
+   client does not fake authentication or bypass the server's confirmed-user
+   check. A future self-registration release requires enabled email confirmation,
+   working delivery and an explicitly approved change to both the service and
+   the app's `VELOQ_HOSTED_SIGNUP_ENABLED=YES` build flag. Built-in email delivery
+   has limits; do not turn on paid services without owner approval.
 3. Run the `Veloq Supabase schema checks` GitHub workflow on the scoped test
    branch before deployment. It applies the exact schema to a disposable
    PostgreSQL 16 database with synthetic Auth claims/session fixtures. This
@@ -49,8 +52,9 @@ Official references: [Functions and permissions](https://supabase.com/docs/guide
 
 ## Client contract
 
-Use Supabase Auth's email/password signup and confirmation, password login,
-refresh tokens, and logout. The native app stores its session securely and does
+Use Supabase Auth's password login, refresh tokens, and logout for provisioned
+accounts. The client supports a separate future email-confirmed signup mode;
+it remains disabled for the invite-only beta. The native app stores its session securely and does
 not submit passwords to the social RPC. JWTs are verified by Supabase's Data
 API. Each call additionally checks the authenticated identity and session row.
 

@@ -18,6 +18,7 @@
 <key>VeloqServiceURL</key><string>$(VELOQ_SERVICE_URL)</string>
 <key>VeloqSupabaseURL</key><string>$(VELOQ_SUPABASE_URL)</string>
 <key>VeloqSupabasePublishableKey</key><string>$(VELOQ_SUPABASE_PUBLISHABLE_KEY)</string>
+<key>VeloqHostedSignupEnabled</key><string>$(VELOQ_HOSTED_SIGNUP_ENABLED)</string>
 <key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict><key>127.0.0.1</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict></dict></dict>
 <key>UIBackgroundModes</key><array><string>location</string></array>
 </dict></plist>

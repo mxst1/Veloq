@@ -21,6 +21,18 @@ final class SocialPrivacyUITests: XCTestCase {
         app.launch()
         app.buttons["Open dashboard"].tap()
         app.tabBars.buttons["Social"].tap()
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(app.textFields["crew-auth-email"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.staticTexts["crew-invite-only-note"].exists)
+        XCTAssertFalse(app.segmentedControls.buttons["Create account"].exists)
+        XCTAssertFalse(app.buttons["Create account"].exists)
+        screenshot(app,"Crew-hosted-invite-only")
+        app.terminate()
+        app.launchArguments = ["-ui-isolated","-ui-hosted-auth-fixture","-ui-hosted-signup-fixture"]
+        app.launchEnvironment["VELOQ_TEST_ID"] = UUID().uuidString
+        app.launch()
+        app.buttons["Open dashboard"].tap()
+        app.tabBars.buttons["Social"].tap()
         app.buttons["Sign in or create account"].tap()
         XCTAssertTrue(app.textFields["crew-auth-email"].waitForExistence(timeout:8))
         XCTAssertFalse(app.textFields["crew-profile-handle"].exists)

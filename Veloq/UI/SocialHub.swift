@@ -91,7 +91,7 @@ struct SocialHub: View {
             if social.isolated && !social.hostedFixture {
                 Label("Network features are off in this test session.",systemImage:"lock").font(.footnote).accessibilityIdentifier("crew-offline-test")
             } else if social.needsProfile {
-                Text("Your email is verified. Choose a driver handle and display name to finish setting up Crew.").font(.subheadline).foregroundStyle(p.muted)
+                Text("You're signed in. Choose a driver handle and display name to finish setting up Crew.").font(.subheadline).foregroundStyle(p.muted)
                 PrimaryAction(title:"Complete your profile",icon:"person.crop.circle.badge.checkmark") { showAuth = true }.disabled(moving)
                 Button("Sign out on this iPhone",role:.destructive) { Task { await social.signOut() } }.disabled(social.busy || moving)
             } else if social.hasSession {
@@ -99,7 +99,11 @@ struct SocialHub: View {
                 Button("Retry connection") { Task { await social.refresh(forceFriends:true) } }.disabled(moving)
                 Button("Sign out on this iPhone",role:.destructive) { Task { await social.signOut() } }.disabled(social.busy || moving)
             } else if social.origin != nil || social.hostedFixture {
-                PrimaryAction(title:"Sign in or create account",icon:"person.crop.circle") { showAuth = true }.disabled(moving)
+                if social.managedAuth && !social.hostedSignupEnabled {
+                    Label("Invite-only beta",systemImage:"lock.fill").font(.headline)
+                    Text("Ask the organizer for access. Your local garage and drive log still work without an account.").font(.footnote).foregroundStyle(p.muted)
+                }
+                PrimaryAction(title:social.managedAuth && !social.hostedSignupEnabled ? "Sign in" : "Sign in or create account",icon:"person.crop.circle") { showAuth = true }.disabled(moving)
             } else {
                 PrimaryAction(title:"Connect a server",icon:"network") { showServer = true }.disabled(moving)
             }
@@ -381,7 +385,14 @@ private struct SocialAuthForm: View {
     }
     private var credentialFields: some View {
         Group {
-            Picker("Account",selection:$registering) { Text("Sign in").tag(false); Text("Create account").tag(true) }.pickerStyle(.segmented)
+            if !s.managedAuth || s.hostedSignupEnabled {
+                Picker("Account",selection:$registering) { Text("Sign in").tag(false); Text("Create account").tag(true) }.pickerStyle(.segmented)
+            } else {
+                Section("Invite-only beta") {
+                    Text("Ask the organizer for access. Sign in using your provisioned account.").font(.footnote)
+                        .accessibilityIdentifier("crew-invite-only-note")
+                }
+            }
             Section("Your account") {
                 if s.managedAuth {
                     TextField("Email",text:$email).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress).textContentType(.emailAddress)

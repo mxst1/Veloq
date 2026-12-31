@@ -5,7 +5,7 @@ Veloq's recorder and garage remain usable without an account. Crew is opt-in. Th
 ## Before inviting anyone
 
 - Install the same tested hosted-beta IPA on two consenting users' iPhones by their own signing method. Use disposable test Veloq credentials and do not reuse passwords.
-- Accounts use email/password via Supabase Auth. Confirm your email, then return to Veloq and sign in before choosing a handle and display name. Built-in confirmation-email delivery is limited and may be restricted to authorized project-team addresses; do not disable confirmation to bypass those limits. A tester must actually be able to receive the verification email. For expanded testing, review an authorized SMTP/confirmation arrangement separately; no paid service is assumed.
+- The hosted beta is invite-only. Ask the organizer for a separately provisioned Auth account; sign in before choosing a handle and display name. Public signup is disabled on the service and in this app build. Never share a tester's password. A future email-confirmed signup build may be enabled using `VELOQ_HOSTED_SIGNUP_ENABLED=YES` only with a corresponding authorized service change and working confirmation-email delivery. Built-in delivery has limits; no paid SMTP service is assumed.
 - Check the managed schema and the active 30-second clean-up job before testing real location sharing. See [Supabase setup and gates](supabase/README.md). Never include a database password, service-role key or Auth token in a build.
 
 ### Separate self-hosted Python option
@@ -17,7 +17,7 @@ For a development build without hosted project configuration, keep the Python se
 
 ## Real-device acceptance (setup while parked)
 
-1. For the hosted beta, on both iPhones open Crew, create two authorized disposable email accounts, confirm both emails, sign in and create profiles. For the self-hosted option, start the development server with a fresh private test database; choose the same HTTPS origin and create two disposable handle/password accounts.
+1. For the hosted beta, the organizer provisions two separate authorized disposable accounts; on each iPhone open Crew, sign in and create a profile. For the self-hosted option, start the development server with a fresh private test database; choose the same HTTPS origin and create two disposable handle/password accounts.
 2. Send a friend request from A and accept on B; verify both lists refresh. An unrelated account must be unable to view friend-only profiles or party positions.
 3. Add or choose a vehicle on A, then inspect A's profile on B before publishing: no local vehicle should appear. Explicitly publish just a chosen label/make/model; verify B now sees it, and verify unpublishing restores the empty view. Repeat with removal of friendship. Confirm local garage and drive history still exist.
 4. A creates a party; B previews its private code before joining. Confirm roster and expiry. Joining must not publish either phone's location. Replay data must never be eligible for sharing.

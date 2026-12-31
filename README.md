@@ -20,7 +20,7 @@ Open a saved drive for its recap and recorded-route timeline. The **Share drive 
 
 Trip options can arm one foreground, motion-triggered recording or open a private, pre-declared authorized-course session. Course review displays uncertainty ranges after recording, never live timing or road-racing comparisons.
 
-Social is optional. Crew supports accounts, friend requests, temporary group parties, explicitly opted-in live position sharing and friends-only access to vehicle labels you choose to publish. The hosted beta uses Supabase Auth with email confirmation and the authenticated social API described in [two-phone beta setup](SOCIAL-BETA.md). The existing private Python service in `server/` is a separate self-hosted development option, with its own accounts. The local recorder needs neither. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
+Social is optional. Crew supports accounts, friend requests, temporary group parties, explicitly opted-in live position sharing and friends-only access to vehicle labels you choose to publish. The invite-only hosted beta uses organizer-provisioned Supabase Auth accounts and the authenticated social API described in [two-phone beta setup](SOCIAL-BETA.md). Self-registration is disabled; a future email-confirmed signup flow is a separate opt-in build configuration. The existing private Python service in `server/` is a separate self-hosted development option, with its own accounts. The local recorder needs neither. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
 
 ## Run it
 

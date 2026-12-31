@@ -45,10 +45,12 @@ jobs:
             SWIFT_ACTIVE_COMPILATION_CONDITIONS= OTHER_SWIFT_FLAGS= ENABLE_DEBUG_DYLIB=NO \
             "VELOQ_SUPABASE_URL=$VELOQ_SUPABASE_URL" \
             "VELOQ_SUPABASE_PUBLISHABLE_KEY=$VELOQ_SUPABASE_PUBLISHABLE_KEY" \
+            VELOQ_HOSTED_SIGNUP_ENABLED=NO \
             build
           plist="$RUNNER_TEMP/veloq-device/Build/Products/Release-iphoneos/Veloq.app/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :VeloqSupabaseURL' "$plist")" = "$VELOQ_SUPABASE_URL"
           test "$(/usr/libexec/PlistBuddy -c 'Print :VeloqSupabasePublishableKey' "$plist")" = "$VELOQ_SUPABASE_PUBLISHABLE_KEY"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :VeloqHostedSignupEnabled' "$plist")" = NO
       - name: Package and verify the unsigned IPA
         shell: bash
         run: |

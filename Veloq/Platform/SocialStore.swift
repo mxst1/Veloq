@@ -25,6 +25,7 @@ import Foundation
     let isolated: Bool
     let fixture: Bool
     let hostedFixture: Bool
+    let hostedSignupEnabled: Bool
     private let configured: URL?
     private let storeKey = "social.origin.v1"
     private var api: SocialTransport?
@@ -52,12 +53,16 @@ import Foundation
         let args = ProcessInfo.processInfo.arguments
         let isTest = args.contains("-ui-isolated") || args.contains("-ui-replay")
         isolated = isTest
+        let declaredSignup = (Bundle.main.object(forInfoDictionaryKey:"VeloqHostedSignupEnabled") as? String)?.uppercased() == "YES"
         #if DEBUG
         fixture = args.contains("-ui-isolated") && args.contains("-ui-crew-fixture") && !args.contains("-ui-replay")
-        hostedFixture = args.contains("-ui-isolated") && args.contains("-ui-hosted-auth-fixture") && !args.contains("-ui-replay")
+        let fixtureHosted = args.contains("-ui-isolated") && args.contains("-ui-hosted-auth-fixture") && !args.contains("-ui-replay")
+        hostedFixture = fixtureHosted
+        hostedSignupEnabled = isTest ? (fixtureHosted && args.contains("-ui-hosted-signup-fixture")) : declaredSignup
         #else
         fixture = false
         hostedFixture = false
+        hostedSignupEnabled = declaredSignup
         #endif
         let hosted = SocialHostedConfig(url:Bundle.main.object(forInfoDictionaryKey:"VeloqSupabaseURL") as? String ?? "",
             key:Bundle.main.object(forInfoDictionaryKey:"VeloqSupabasePublishableKey") as? String ?? "")
@@ -170,7 +175,8 @@ import Foundation
         } catch { fail(error) }
     }
     func managedSignIn(email: String,password: String,register: Bool) async {
-        guard !isolated, !busy, !hasSession, let api, api.managedAuth else { return }
+        guard !isolated, !busy, !hasSession, let api, api.managedAuth,
+              !register || hostedSignupEnabled else { return }
         busy = true; defer { busy = false }
         authNote = nil
         do {

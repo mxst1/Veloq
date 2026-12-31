@@ -28,7 +28,7 @@ Both simulator lanes additionally run a mandatory native receiver check outside 
 
 ### Crew and group drive acceptance
 
-Run the private Python integration suite for its existing contract and v1 database migration, and the separate Supabase schema/authorization/concurrency suite for the managed service. Check the actual hosted 30-second cleanup job is active and successful before allowing location sharing; synthetic SQL tests alone do not establish live Auth/HTTP gateway behavior. Review isolated signed-in Crew and hosted email/profile UI fixtures without real accounts or network data. To test real devices with confirmation-email delivery, follow [private two-phone beta](SOCIAL-BETA.md). These fixtures and server tests do not establish physical cross-device connectivity.
+Run the private Python integration suite for its existing contract and v1 database migration, and the separate Supabase schema/authorization/concurrency suite for the managed service. Check the actual hosted 30-second cleanup job is active and successful before allowing location sharing; synthetic SQL tests alone do not establish live Auth/HTTP gateway behavior. Review isolated signed-in Crew, invite-only hosted sign-in and optional future email-confirmed signup/profile UI fixtures without real accounts or network data. To test real devices with organizer-provisioned accounts, follow [private two-phone beta](SOCIAL-BETA.md). These fixtures and server tests do not establish physical cross-device connectivity.
 
 ### Release evidence, not assumptions
 
