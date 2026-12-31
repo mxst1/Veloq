@@ -143,12 +143,12 @@ struct ProgressionSnapshot {
             && drive.climb <= 85 * duration + 500 // grossly corrupt altitude totals
     }
 
-    private static func validDate(_ date: Date) -> Bool {
+    fileprivate static func validDate(_ date: Date) -> Bool {
         // Bound Foundation calendar operations to civil dates (years 1...9999).
         (-62_135_596_800...253_402_300_799).contains(date.timeIntervalSince1970)
     }
 
-    private static func uniqueRecords(_ drives: [Drive]) -> [Drive] {
+    fileprivate static func uniqueRecords(_ drives: [Drive]) -> [Drive] {
         Dictionary(grouping: drives.filter(isRecordedTrip), by: \.id).values.compactMap { copies -> Drive? in
             // Database IDs are unique. Duplicate snapshots can only represent the
             // same measurement, possibly with edited notes/title/name. Conflicting
@@ -166,5 +166,57 @@ struct ProgressionSnapshot {
 
     private static func cleanName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// One private vehicle's retrospective garage profile. This is a view over the
+/// existing logbook, not a second mileage counter. Neither an entered odometer
+/// nor service records are ever added to the GPS-measured drive distance.
+struct VehicleGarageSnapshot {
+    let totals: RecordedDriveTotals
+    let history: [Drive]
+    let achievements: [DriveAchievement]
+    var unlockedCount: Int { achievements.lazy.filter(\.isUnlocked).count }
+
+    init(vehicle: Vehicle, drives: [Drive]) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Validate and deduplicate the whole logbook first, not just this car:
+        // conflicting copies of a drive assigned to two UUIDs count nowhere.
+        let measured = ProgressionSnapshot.uniqueRecords(drives).filter { $0.vehicleID == vehicle.id }
+        let total = RecordedDriveTotals(validDrives: measured, calendar: calendar)
+        totals = total
+        // Keep stationary or otherwise non-measured saved sessions accessible in
+        // per-car history just as in History. Database rows have unique UUIDs;
+        // reject ambiguous snapshot duplicates rather than showing them twice.
+        history = Dictionary(grouping: drives.filter { $0.state == .finished }, by: \.id).values.compactMap { copies -> Drive? in
+            guard copies.allSatisfy({ $0.vehicleID == vehicle.id && ProgressionSnapshot.validDate($0.started) }),
+                  let first = copies.min(by: {
+                      if $0.title != $1.title { return $0.title < $1.title }
+                      if $0.notes != $1.notes { return $0.notes < $1.notes }
+                      return $0.vehicleName < $1.vehicleName
+                  }), copies.allSatisfy({ candidate in
+                      var normalized = candidate
+                      normalized.title = first.title
+                      normalized.notes = first.notes
+                      normalized.vehicleName = first.vehicleName
+                      return normalized == first
+                  }) else { return nil }
+            return first
+        }.sorted {
+            $0.started == $1.started ? $0.id.uuidString < $1.id.uuidString : $0.started > $1.started
+        }
+        let recordedService = Set(vehicle.maintenance.filter(\.isValid).map(\.id)).count
+        func kilometres(_ target: Int) -> Int { Int(min(Double(target), total.distance / 1_000)) }
+        // No new speed records, competitive rank, streaks, live cues or
+        // rewards. These simply describe milestones in saved private records.
+        achievements = [
+            DriveAchievement("garage-first-trip", "First outing", "1 recorded trip in this vehicle", "flag", current: total.tripCount, target: 1),
+            DriveAchievement("garage-five-trips", "On the logbook", "5 recorded trips in this vehicle", "book.closed", current: total.tripCount, target: 5),
+            DriveAchievement("garage-three-dates", "Across the days", "3 recorded UTC dates, not necessarily consecutive", "calendar", current: total.recordedDays, target: 3),
+            DriveAchievement("garage-ten-km", "Road journal", "10 km in this vehicle's recorded trips", "road.lanes", current: kilometres(10), target: 10),
+            DriveAchievement("garage-hundred-km", "Hundred on record", "100 km in this vehicle's recorded trips", "map", current: kilometres(100), target: 100),
+            DriveAchievement("garage-service-entry", "Service journal", "1 saved service record", "wrench.and.screwdriver", current: recordedService, target: 1)
+        ]
     }
 }

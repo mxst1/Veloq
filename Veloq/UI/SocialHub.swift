@@ -616,7 +616,7 @@ private struct SocialFriendProfileView: View {
     }
 }
 
-private struct SocialGarageView: View {
+struct SocialGarageView: View {
     @EnvironmentObject private var s: SocialStore
     @EnvironmentObject private var recorder: Recorder
     @Environment(\.dismiss) private var dismiss

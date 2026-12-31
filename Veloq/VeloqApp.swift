@@ -12,6 +12,9 @@ struct VeloqApp: App {
             if ProcessInfo.processInfo.arguments.contains("-ui-progression-fixture") {
                 ProgressionFixture.seed(isolated)
             }
+            if ProcessInfo.processInfo.arguments.contains("-ui-garage-fixture") {
+                GarageFixture.seed(isolated)
+            }
             _recorder = StateObject(wrappedValue: isolated)
             return
         }
@@ -62,7 +65,7 @@ struct Root: View {
                 NavigationStack { HomeView(tab: $tab) }.tabItem { Label("Home", systemImage: "gauge.with.dots.needle.50percent") }.tag(SectionTab.home)
                 NavigationStack { Cockpit() }.tabItem { Label("Drive", systemImage: "steeringwheel") }.tag(SectionTab.drive)
                 NavigationStack { HistoryView() }.tabItem { Label("History", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }.tag(SectionTab.history)
-                NavigationStack { GarageView() }.tabItem { Label("Garage", systemImage: "car.2") }.tag(SectionTab.garage)
+                NavigationStack { GarageView(onCrew:{ tab = .social }) }.tabItem { Label("Garage", systemImage: "car.2") }.tag(SectionTab.garage)
                 NavigationStack { SocialHub() }.tabItem { Label("Social", systemImage: "person.2") }.tag(SectionTab.social)
             }
         }.environment(\.palette, p).environmentObject(social).modifier(SocialSessionBridge(recorder: app, social: social)).foregroundStyle(p.ink).tint(p.light ? p.ink : p.accent)

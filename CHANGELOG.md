@@ -1,6 +1,8 @@
 # Changes
 ## Development checkpoint — expanded iPhone features
 
+- Remade Garage with private vehicle profiles, local photos, customizable specifications, manual odometer readings, per-vehicle drive history and retrospective milestones, and dated maintenance logs. Existing vehicle IDs and trips remain; no new cloud data or upload routes.
+
 - Added private driver progression calculated from valid saved trips, monthly totals, vehicle breakdowns and fixed retrospective milestones without speed awards, streaks or live challenges.
 - Added saved-drive recap cards and an image export preview. Route shape, calendar date and vehicle are optional and hidden for each new share; no automatic posting.
 - Added optional private development accounts, friends, expiring invite-code parties and explicit foreground location sharing with a server-enforced expiry.

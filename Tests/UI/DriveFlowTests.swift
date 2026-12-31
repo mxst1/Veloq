@@ -173,6 +173,62 @@ final class DriveFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No drives yet"].waitForExistence(timeout: 8))
     }
 
+    @MainActor func testGarageCollectionServiceHistoryAndSelection() {
+        let app=XCUIApplication()
+        app.launchArguments=["-ui-isolated","-ui-garage-fixture"]
+        app.launchEnvironment["VELOQ_TEST_ID"]=UUID().uuidString
+        app.launch();openAppleDashboard(app)
+        app.tabBars.buttons["Garage"].tap()
+        XCTAssertTrue(app.staticTexts["Nightshift"].waitForExistence(timeout:8))
+        shot("garage-collection")
+        func garageElement(_ id:String)->XCUIElement { app.descendants(matching:.any).matching(identifier:id).firstMatch }
+        func reveal(_ element:XCUIElement,down:Bool=true){
+            for _ in 0..<6 { if element.exists && element.isHittable {return};if down{app.swipeUp()}else{app.swipeDown()} }
+        }
+        func open(_ name:String){
+            let row=garageElement("garage-open-\(name)");reveal(row);XCTAssertTrue(row.isHittable);row.tap()
+            XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout:8))
+        }
+        open("Nightshift")
+        XCTAssertTrue(garageElement("garage-selected-active").exists)
+        shot("garage-vehicle-overview")
+        let recorded=garageElement("garage-recorded-distance");reveal(recorded);XCTAssertTrue(recorded.exists)
+        XCTAssertTrue(recorded.label.contains("69.5"))
+        let odometer=garageElement("garage-manual-odometer");reveal(odometer);XCTAssertTrue(odometer.exists)
+        shot("garage-recorded-versus-odometer")
+        let wheels=app.staticTexts["18 inch"];reveal(wheels);XCTAssertTrue(wheels.exists)
+        shot("garage-build-sheet")
+        app.segmentedControls.buttons["Service"].tap()
+        let oil=app.staticTexts["Oil and filter"];reveal(oil);XCTAssertTrue(oil.exists)
+        shot("garage-service-book")
+        let add=garageElement("garage-add-service");reveal(add,down:false);XCTAssertTrue(add.isHittable);add.tap()
+        XCTAssertTrue(app.navigationBars["Service entry"].waitForExistence(timeout:8))
+        let title=app.textFields["garage-service-title"];title.tap();title.typeText("Tire rotation")
+        app.navigationBars["Service entry"].buttons["Save"].tap()
+        let rotation=app.staticTexts["Tire rotation"];reveal(rotation);XCTAssertTrue(rotation.waitForExistence(timeout:8))
+        shot("garage-new-service-entry")
+        app.segmentedControls.buttons["History"].tap()
+        let outing=app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@","Fixture outing 1")).firstMatch
+        reveal(outing);XCTAssertTrue(outing.exists)
+        shot("garage-vehicle-history")
+        // Reopen the same isolated temporary database; the fixture must not reseed it.
+        app.terminate();app.launch();app.tabBars.buttons["Garage"].tap()
+        open("Nightshift");app.segmentedControls.buttons["Service"].tap()
+        reveal(rotation);XCTAssertTrue(rotation.exists)
+        app.navigationBars["Nightshift"].buttons.element(boundBy:0).tap()
+        open("Weekender")
+        let select=garageElement("garage-select-active");reveal(select);XCTAssertTrue(select.isHittable);select.tap()
+        XCTAssertTrue(garageElement("garage-selected-active").waitForExistence(timeout:5))
+        app.navigationBars["Weekender"].buttons.element(boundBy:0).tap()
+        open("Nightshift")
+        let edit=garageElement("garage-edit");reveal(edit,down:false);XCTAssertTrue(edit.isHittable);edit.tap()
+        XCTAssertTrue(app.navigationBars["Vehicle details"].waitForExistence(timeout:8))
+        let nickname=app.textFields["Nickname"];nickname.tap();nickname.typeText(" GT")
+        app.navigationBars["Vehicle details"].buttons["Save"].tap()
+        XCTAssertTrue(app.navigationBars["Nightshift GT"].waitForExistence(timeout:8))
+        XCTAssertTrue(garageElement("garage-select-active").exists,"Editing another vehicle must not change the active selection.")
+    }
+
     // Actual Core Location delivery and persistence are tested separately by
     // scripts/receiver-simulation.py; XCTest on hosted simulators has failed
     // to deliver system location overrides to the app. This suite maintains

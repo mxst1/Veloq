@@ -1,5 +1,55 @@
 import Foundation
 
+/// All Garage details are local. Only the separate, explicitly published
+/// SocialGarageVehicle label/make/model schema may leave the device.
+enum GarageValidation {
+    static let maxOdometerMeters = 10_000_000_000.0
+    static let maxNotesCharacters = 2_000
+    static let maxCustomSpecifications = 32
+    static let maxMaintenanceEntries = 1_000
+    static let maxNewPhotoBytes = 1_048_576
+
+    static func odometer(_ value: Double?) -> Bool {
+        value.map { $0.isFinite && (0...maxOdometerMeters).contains($0) } ?? true
+    }
+    static func text(_ value: String, min: Int, max: Int, multiline: Bool = false) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.unicodeScalars.count >= min && value.unicodeScalars.count <= max &&
+            !value.unicodeScalars.contains { scalar in
+                CharacterSet.controlCharacters.contains(scalar) &&
+                    !(multiline && (scalar.value == 9 || scalar.value == 10 || scalar.value == 13))
+            }
+    }
+    static func date(_ value: Date) -> Bool {
+        // Keep date display/calendar operations within civil years 1...9999.
+        (-62_135_596_800...253_402_300_799).contains(value.timeIntervalSince1970)
+    }
+}
+
+struct VehicleSpecification: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name = ""
+    var value = ""
+    var isValid: Bool {
+        GarageValidation.text(name, min: 1, max: 60) &&
+            GarageValidation.text(value, min: 1, max: 120)
+    }
+}
+
+struct MaintenanceEntry: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var title = ""
+    var date = Date()
+    var odometerMeters: Double? = nil
+    var notes = ""
+    var isValid: Bool {
+        GarageValidation.text(title, min: 1, max: 80) &&
+            GarageValidation.date(date) &&
+            GarageValidation.odometer(odometerMeters) &&
+            GarageValidation.text(notes, min: 0, max: GarageValidation.maxNotesCharacters, multiline: true)
+    }
+}
+
 struct Vehicle: Codable, Identifiable, Equatable {
     var id = UUID()
     var make = ""
@@ -17,7 +67,46 @@ struct Vehicle: Codable, Identifiable, Equatable {
     var modifications = ""
     var color = ""
     var photo: Data?
+    // Optional stored fields are an additive JSON payload extension: a vehicle
+    // written by older app versions decodes with nil here, without a DB rewrite.
+    // The manual odometer is distinct from measured distance in recorded drives.
+    var odometerMeters: Double? = nil
+    var notes: String? = nil
+    var customSpecifications: [VehicleSpecification]? = nil
+    var maintenanceEntries: [MaintenanceEntry]? = nil
     var name: String { nickname.isEmpty ? [make, model].filter { !$0.isEmpty }.joined(separator: " ") : nickname }
+    var privateNotes: String {
+        get { notes ?? "" }
+        set { notes = newValue.isEmpty ? nil : newValue }
+    }
+    var specifications: [VehicleSpecification] {
+        get { customSpecifications ?? [] }
+        set { customSpecifications = newValue.isEmpty ? nil : newValue }
+    }
+    var maintenance: [MaintenanceEntry] {
+        get { (maintenanceEntries ?? []).sorted {
+            $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date
+        } }
+        set { maintenanceEntries = newValue.isEmpty ? nil : newValue }
+    }
+    var garageValidationMessage: String? {
+        if !GarageValidation.odometer(odometerMeters) { return "Enter a valid nonnegative odometer reading." }
+        if !GarageValidation.text(privateNotes, min: 0, max: GarageValidation.maxNotesCharacters, multiline: true) {
+            return "Private notes must be 2,000 characters or fewer."
+        }
+        if specifications.count > GarageValidation.maxCustomSpecifications ||
+            Set(specifications.map(\.id)).count != specifications.count ||
+            !specifications.allSatisfy(\.isValid) {
+            return "Use up to 32 complete custom specifications (name ≤ 60, value ≤ 120 characters)."
+        }
+        let records = maintenanceEntries ?? []
+        if records.count > GarageValidation.maxMaintenanceEntries ||
+            Set(records.map(\.id)).count != records.count ||
+            !records.allSatisfy(\.isValid) {
+            return "A maintenance record is incomplete or exceeds the garage limits."
+        }
+        return nil
+    }
 }
 
 enum DriveState: String, Codable { case recording, paused, finished }

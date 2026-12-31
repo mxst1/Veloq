@@ -148,13 +148,37 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     private func storePreferences() {
         if let data = try? JSONEncoder().encode(prefs) { defaults.set(data, forKey: "cockpit.v1") }
     }
+    /// Replace only the committed record, avoiding decoding every other garage
+    /// photo on each service/profile edit. Existing vehicle order stays intact.
+    private func replaceGarageVehicle(_ vehicle: Vehicle) {
+        if let index = garage.firstIndex(where: { $0.id == vehicle.id }) { garage[index] = vehicle }
+        else { garage.append(vehicle) }
+    }
     @discardableResult
     func saveVehicle(_ vehicle: Vehicle) -> Bool {
         guard let book else { return false }
         do {
-            try book.save(vehicle)
-            garage = try book.vehicles()
-            if prefs.activeVehicle == nil { prefs.activeVehicle = vehicle.id }
+            let wasEmpty = garage.isEmpty
+            replaceGarageVehicle(try book.saveVehicleProfile(vehicle))
+            // First car is convenient to select automatically. In an existing
+            // garage, preserve an explicitly chosen "Unassigned" or other car.
+            if wasEmpty { prefs.activeVehicle = vehicle.id }
+            return true
+        } catch { message = error.localizedDescription; return false }
+    }
+    @discardableResult
+    func saveMaintenance(_ entry: MaintenanceEntry, for vehicleID: UUID) -> Bool {
+        guard let book else { return false }
+        do {
+            replaceGarageVehicle(try book.saveMaintenance(entry, for: vehicleID))
+            return true
+        } catch { message = error.localizedDescription; return false }
+    }
+    @discardableResult
+    func removeMaintenance(_ entryID: UUID, for vehicleID: UUID) -> Bool {
+        guard let book else { return false }
+        do {
+            replaceGarageVehicle(try book.removeMaintenance(entryID, for: vehicleID))
             return true
         } catch { message = error.localizedDescription; return false }
     }

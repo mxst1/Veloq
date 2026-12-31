@@ -61,9 +61,61 @@ final class Logbook {
     }
     func deleteDrive(_ id: UUID) throws { try execute("DELETE FROM drives WHERE id=?", [.text(id.uuidString)]) }
     func vehicles() throws -> [Vehicle] { try objects("SELECT payload FROM vehicles ORDER BY rowid") }
+    private func vehicle(_ id: UUID) throws -> Vehicle? {
+        let matches: [Vehicle] = try objects("SELECT payload FROM vehicles WHERE id=?", [.text(id.uuidString)])
+        return matches.first
+    }
     func save(_ vehicle: Vehicle) throws {
+        if let message = vehicle.garageValidationMessage { throw StoreFailure(detail: message) }
+        if let photo = vehicle.photo, photo.count > GarageValidation.maxNewPhotoBytes {
+            // Never discard an older saved photo just because the new editor now
+            // caps imports. New/replaced images, however, must already have been
+            // downsampled and encoded locally before writing to this payload.
+            guard try self.vehicle(vehicle.id)?.photo == photo else {
+                throw StoreFailure(detail: "Vehicle photo is too large. Choose a smaller photo.")
+            }
+        }
         try execute("INSERT INTO vehicles VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                     [.text(vehicle.id.uuidString), .blob(try encoder.encode(vehicle))])
+    }
+    /// The profile editor does not own service records. Preserve the current
+    /// log when saving a value-type copy created before a maintenance edit.
+    @discardableResult
+    func saveVehicleProfile(_ vehicle: Vehicle) throws -> Vehicle {
+        try transaction {
+            var updated = vehicle
+            if let current = try self.vehicle(vehicle.id) {
+                updated.maintenanceEntries = current.maintenanceEntries
+            }
+            try save(updated)
+            return updated
+        }
+    }
+    @discardableResult
+    func saveMaintenance(_ entry: MaintenanceEntry, for vehicleID: UUID) throws -> Vehicle {
+        try transaction {
+            guard var current = try vehicle(vehicleID) else { throw StoreFailure(detail: "This vehicle is no longer in the garage.") }
+            var normalized = entry
+            normalized.title = normalized.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard normalized.isValid else { throw StoreFailure(detail: "Enter a valid maintenance title, date, odometer and notes.") }
+            var entries = current.maintenance
+            if let existing = entries.firstIndex(where: { $0.id == normalized.id }) { entries[existing] = normalized }
+            else { entries.append(normalized) }
+            current.maintenance = entries
+            try save(current)
+            return current
+        }
+    }
+    @discardableResult
+    func removeMaintenance(_ entryID: UUID, for vehicleID: UUID) throws -> Vehicle {
+        try transaction {
+            guard var current = try vehicle(vehicleID) else { throw StoreFailure(detail: "This vehicle is no longer in the garage.") }
+            let remaining = current.maintenance.filter { $0.id != entryID }
+            guard remaining.count != current.maintenance.count else { throw StoreFailure(detail: "This service record was already removed.") }
+            current.maintenance = remaining
+            try save(current)
+            return current
+        }
     }
     func deleteVehicle(_ id: UUID) throws { try execute("DELETE FROM vehicles WHERE id=?", [.text(id.uuidString)]) }
 
@@ -76,9 +128,13 @@ final class Logbook {
         }
         return result
     }
-    private func transaction(_ action: () throws -> Void) throws {
+    private func transaction<T>(_ action: () throws -> T) throws -> T {
         try execute("BEGIN IMMEDIATE")
-        do { try action(); try execute("COMMIT") }
+        do {
+            let result = try action()
+            try execute("COMMIT")
+            return result
+        }
         catch { try? execute("ROLLBACK"); throw error }
     }
     private func execute(_ query: String, _ values: [Value] = []) throws { try rows(query, values) { _ in } }
