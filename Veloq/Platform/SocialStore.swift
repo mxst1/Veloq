@@ -18,7 +18,10 @@ import Foundation
     @Published private(set) var summaries: [String:SocialSummary] = [:]
     @Published private(set) var vaultLoaded = false
     @Published private(set) var shareNote: String?
+    @Published private(set) var sharedGarage: [SocialGarageVehicle] = []
+    @Published private(set) var garageLoaded = false
     let isolated: Bool
+    let fixture: Bool
     private let configured: URL?
     private let storeKey = "social.origin.v1"
     private var api: SocialTransport?
@@ -46,13 +49,35 @@ import Foundation
         let args = ProcessInfo.processInfo.arguments
         let isTest = args.contains("-ui-isolated") || args.contains("-ui-replay")
         isolated = isTest
+        #if DEBUG
+        fixture = args.contains("-ui-isolated") && args.contains("-ui-crew-fixture") && !args.contains("-ui-replay")
+        #else
+        fixture = false
+        #endif
         let declared = Bundle.main.object(forInfoDictionaryKey: "VeloqServiceURL") as? String
         let baked = declared.flatMap { SocialEndpoint.origin($0, allowLocalHTTP: Self.localHTTP) }
         configured = baked
         let chosen = isTest ? nil : baked ?? UserDefaults.standard.string(forKey: storeKey).flatMap { SocialEndpoint.origin($0, allowLocalHTTP: Self.localHTTP) }
         origin = chosen
         api = chosen.map { SocialTransport($0) }
+        #if DEBUG
+        if fixture {
+            // Network-isolated preview of a signed-in crew. No keychain,
+            // account or location mutations are permitted in this fixture.
+            let me = SocialUser(id:"fixture-driver",handle:"driver",displayName:"Alex")
+            let friend = SocialUser(id:"fixture-friend",handle:"jordan",displayName:"Jordan")
+            let incoming = SocialUser(id:"fixture-request",handle:"sam",displayName:"Sam")
+            user = me; hasSession = true; connected = true
+            friends = SocialFriends(friends:[friend], incoming:[incoming])
+            party = SocialParty(id:"fixture-party",name:"Sunday cruise",code:"AB12CD34",hostID:me.id,
+                expiresAt:Date().addingTimeInterval(3600).timeIntervalSince1970,
+                members:[SocialMember(user:me,sharing:false,location:nil),SocialMember(user:friend,sharing:false,location:nil)])
+            lastSync = Date()
+        }
+        #endif
     }
+    var sharingRequested: Bool { sharing || pendingEnable != nil }
+    var sharingCanStart: Bool { !busy && pendingStop == nil && !sharingRequested }
     var canChangeServer: Bool { configured == nil && !hasSession && user == nil && !isolated }
     func setServer(_ raw: String) {
         guard canChangeServer, !busy,
@@ -88,6 +113,7 @@ import Foundation
         connected = false; sharing = false; shareNote = nil; pendingEnable = nil; pendingStop = nil; driveID = nil
         shareSince = nil; lastPublished = nil; lastSync = nil
         summaries = [:]; vaultLoaded = false
+        sharedGarage = []; garageLoaded = false
         refreshingFriendsAt = .distantPast; consentID += 1; stateRevision += 1
     }
     private func clearParty() {
@@ -184,16 +210,74 @@ import Foundation
             if guardRevision == stateRevision { preview = found }
         } catch { fail(error, token: token) }
     }
-    func enter(create: Bool) async {
+    func enter(create: Bool, name: String = "") async {
         guard !busy, let api, let token, party == nil else { return }
         if !create && (preview == nil || SocialInvite.normalize(pendingCode) == nil) { return }
         busy = true; defer { busy = false }
         do {
             let next: SocialParty
-            if create { next = try await api.request("POST", ["parties"], token: token, json: [:]) }
+            if create {
+                let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
+                if clean.unicodeScalars.count > 48 { throw SocialError.http(400,"Party names must be 48 characters or fewer.") }
+                next = try await api.request("POST", ["parties"], token: token, json: clean.isEmpty ? [:] : ["name":clean])
+            }
             else { next = try await api.request("POST", ["parties","join"], token: token, json: ["code":pendingCode]) }
             clearParty(); party = next; pendingCode = ""; preview = nil; connected = true; stateRevision += 1
         } catch { fail(error, token: token) }
+    }
+    /// Only server-published vehicle cards, retrieved when this account opens their shared garage.
+    func loadGarage() async {
+        #if DEBUG
+        if fixture { garageLoaded = true; return }
+        #endif
+        guard !isolated, !busy, let api, let token, user != nil else { return }
+        busy = true; defer { busy = false }
+        garageLoaded = false
+        do {
+            let result: SocialGarage = try await api.request("GET",["me","garage"],token:token)
+            guard self.token == token else { return }
+            sharedGarage = result.vehicles; garageLoaded = true
+        } catch { fail(error,token:token) }
+    }
+    /// A friend profile is fetched on demand, never persisted or returned for a pending request.
+    func friendProfile(_ id: String) async -> SocialFriendProfile? {
+        #if DEBUG
+        if fixture, let friend = friends.friends.first(where: { $0.id == id }) {
+            return SocialFriendProfile(user:friend,garage:[SocialGarageVehicle(id:"11111111-1111-4111-8111-111111111111",label:"Weekend roadster",make:"Mazda",model:"MX-5")])
+        }
+        #endif
+        guard !isolated, foreground, let api, let token, friends.friends.contains(where:{$0.id == id}) else { return nil }
+        do {
+            let profile: SocialFriendProfile = try await api.request("GET",["friends",id,"profile"],token:token)
+            guard self.token == token, foreground, !Task.isCancelled,
+                  profile.user.id == id, friends.friends.contains(where:{$0.id == id}) else { return nil }
+            return profile
+        } catch {
+            if case let SocialError.http(status, _) = error, status == 401 { fail(error, token:token) }
+            return nil
+        }
+    }
+    @discardableResult func publishVehicle(_ card: SocialGarageVehicle, owner: String) async -> Bool {
+        guard !isolated, !busy, foreground, garageLoaded, card.valid, user?.id == owner, let api, let token else { return false }
+        busy = true; defer { busy = false }
+        do {
+            let saved: SocialGarageVehicle = try await api.request("PUT",["me","garage",card.id],token:token,json:card.publishFields)
+            guard self.token == token, user?.id == owner, saved.id == card.id else { return false }
+            sharedGarage.removeAll { $0.id == saved.id }
+            sharedGarage.append(saved); return true
+        } catch {
+            // The response could be lost after a mutation. Refresh rather than guessing publication state.
+            garageLoaded = false; fail(error,token:token); return false
+        }
+    }
+    @discardableResult func unpublishVehicle(_ card: SocialGarageVehicle, owner: String) async -> Bool {
+        guard !isolated, !busy, foreground, garageLoaded, user?.id == owner, let api, let token else { return false }
+        busy = true; defer { busy = false }
+        do {
+            let _: SocialAck = try await api.request("DELETE",["me","garage",card.id],token:token)
+            guard self.token == token, user?.id == owner else { return false }
+            sharedGarage.removeAll { $0.id == card.id }; return true
+        } catch { garageLoaded = false; fail(error,token:token); return false }
     }
     /// Fetches only this account's summary records, never reads the local route database.
     func loadVault() async {
@@ -262,7 +346,7 @@ import Foundation
         }
     }
     func startSharing(for activeDrive: UUID?) async {
-        guard !busy, !isolated, foreground, !sharing, let p = party, let api, let token,
+        guard sharingCanStart, !isolated, foreground, let p = party, let api, let token,
               p.expiresAt > Date().timeIntervalSince1970 else { return }
         busy = true; defer { busy = false }; consentID += 1
         let lease = consentID

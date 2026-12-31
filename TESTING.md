@@ -26,6 +26,10 @@ Both simulator lanes additionally run a mandatory native receiver check outside 
 3. Open Share drive recap. On a real iPhone verify the visible image and the image received via the system share sheet (for example Save Image, then inspect it locally and delete the disposable copy). Default: no route, date, vehicle, private title/notes, speed, coordinates, map labels or raw track data. Toggle each option individually, and check that only that option appears; route shape may still reveal location. Dismiss and reopen: every option is off again. Cancel the system share and confirm no content is posted. No third-party recipient is necessary for this test.
 4. On compact and large screens, verify the image is legible and the share options are reachable by scrolling. Repeat with airplane mode: image rendering and sharing to a local destination must not require a map tile or network request. Use a dummy route, never expose a test driver's home location.
 
+### Crew and group drive acceptance
+
+Run the private server integration suite for default-private garage, explicit publish/unpublish, mutual-friend access and revocation, room membership, invite privacy, location expiry and v1 database migration. Review the isolated signed-in Crew UI fixture without real accounts or network data. To test real devices, follow [private two-phone beta](SOCIAL-BETA.md). The fixture and server tests do not establish physical cross-device connectivity.
+
 ### Release evidence, not assumptions
 
 Keep the revision and run number with each result: Xcode SDK typecheck, compact/large simulator UI results, signed iPhone field test and optional CarPlay test are separate gates. The optional CarPlay source compile in the compact lane does **not** attest to entitlement, runtime connection or device accuracy. Verify private social sharing with two consenting test accounts/devices and an explicitly configured HTTPS service; a local loopback service test alone does not verify that deployment.

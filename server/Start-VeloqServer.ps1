@@ -3,6 +3,7 @@
 param(
     [ValidateRange(1,65535)][int]$Port = 8765,
     [string]$Database,
+    [string]$HttpsHost,
     [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
@@ -24,13 +25,14 @@ foreach ($pattern in @(
 }
 foreach ($candidate in $candidates) {
     $prefix = $candidate.Args
-    & $candidate.Path @prefix -c 'import sys,sqlite3,hashlib; sys.exit(0 if sys.version_info >= (3,11) and hasattr(hashlib,"scrypt") else 2)'
+    & $candidate.Path @prefix -c 'import sys,sqlite3,hashlib; sys.exit(0 if sys.version_info >= (3,11) and hasattr(hashlib,''scrypt'') else 2)'
     if ($LASTEXITCODE -ne 0) { continue }
     if ($Check) {
         & $candidate.Path @prefix -m unittest discover -s $PSScriptRoot -v
     } else {
         $params = @((Join-Path $PSScriptRoot 'veloq_server.py'),'--port',"$Port")
         if ($Database) { $params += @('--db',$Database) }
+        if ($HttpsHost) { $params += @('--https-host',$HttpsHost) }
         & $candidate.Path @prefix @params
     }
     exit $LASTEXITCODE

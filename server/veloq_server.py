@@ -24,10 +24,12 @@ PARTY_LIFE = 2 * HOUR
 LIVE_LEASE = 60
 FIX_LIFE = 30
 MAX_MEMBERS = 12
+MAX_SHARED_VEHICLES = 25
 MAX_BODY = 16384
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 HANDLE = re.compile(r"[a-z0-9_]{3,24}\Z")
 ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\Z")
+DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -44,6 +46,11 @@ CREATE TABLE IF NOT EXISTS friends (
  sender TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(a,b), CHECK(a<b)
 );
 CREATE INDEX IF NOT EXISTS ix_friend_b ON friends(b);
+CREATE TABLE IF NOT EXISTS shared_vehicles (
+ user_id TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE, id TEXT NOT NULL,
+ label TEXT NOT NULL, make TEXT NOT NULL, model TEXT NOT NULL,
+ PRIMARY KEY(user_id,id)
+);
 CREATE TABLE IF NOT EXISTS parties (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL,
  host TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE, expires REAL NOT NULL
@@ -79,6 +86,13 @@ def value_text(b, key, size):
     require(1 <= len(s) <= size and s.isprintable(), 400, f"Invalid {key}.")
     return s
 
+def optional_text(b, key, size):
+    s = b.get(key)
+    require(isinstance(s, str), 400, f"Invalid {key}.")
+    s = s.strip()
+    require(len(s) <= size and (not s or s.isprintable()), 400, f"Invalid {key}.")
+    return s
+
 def handle_of(b):
     s = value_text(b, "handle", 24).lower()
     require(HANDLE.fullmatch(s), 400, "Handle must be 3–24 ASCII letters, numbers or underscores.")
@@ -103,6 +117,19 @@ def pw_hash(pw, salt):
 
 def public(row):
     return {"id":row["id"], "handle":row["handle"], "displayName":row["name"]}
+
+def https_hostname(value):
+    """Explicit DNS hostname for a trusted, private HTTPS reverse proxy.
+
+    This accepts no wildcard, IP address, URL, port, or trailing dot. The
+    listener remains loopback-only and does not trust forwarded identity.
+    """
+    name=value.lower()
+    labels=name.split(".")
+    if not (1 <= len(name) <= 253 and len(labels)>=2 and all(DNS_LABEL.fullmatch(s) for s in labels)
+            and any("a"<=ch<="z" for ch in labels[-1])):
+        raise ValueError("HTTPS host must be an exact fully qualified DNS hostname.")
+    return name
 
 class Service:
     def __init__(self, path, clock=time.time):
@@ -181,6 +208,14 @@ class Service:
             result[key].append(public(row))
         return result
 
+    @staticmethod
+    def shared_vehicle(row):
+        return {k:row[k] for k in ("id","label","make","model")}
+
+    def garage(self, uid):
+        return [self.shared_vehicle(row) for row in self.db.execute(
+            "SELECT id,label,make,model FROM shared_vehicles WHERE user_id=? ORDER BY label COLLATE NOCASE,id",(uid,))]
+
     def party(self, pid, uid):
         r = self.one("SELECT p.* FROM parties p JOIN members m ON m.party=p.id WHERE p.id=? AND m.user_id=?",(pid,uid))
         require(r,404,"Party not found or expired.")
@@ -232,7 +267,24 @@ class Service:
                 return {}
             if method=="GET" and route==["me","export"]:
                 return {"user":self.user(uid),"friends":self.friends(uid),
+                        "garage":self.garage(uid),
                         "summaries":[self.summary(row) for row in self.db.execute("SELECT * FROM summaries WHERE user_id=? AND deleted=0 ORDER BY rev",(uid,))]}
+            if route[:2]==["me","garage"]:
+                if method=="GET" and len(route)==2:
+                    return {"vehicles":self.garage(uid)}
+                if method in ("PUT","DELETE") and len(route)==3:
+                    self.limit(("garage",uid),60,300)
+                    vid=route[2].lower(); require(ID.fullmatch(vid),400,"Invalid vehicle identifier.")
+                    if method=="DELETE":
+                        fields(b)
+                        self.db.execute("DELETE FROM shared_vehicles WHERE user_id=? AND id=?",(uid,vid))
+                        return {}
+                    fields(b,("label","make","model"))
+                    label=value_text(b,"label",60); make=optional_text(b,"make",60); model=optional_text(b,"model",60)
+                    if not self.one("SELECT 1 FROM shared_vehicles WHERE user_id=? AND id=?",(uid,vid)):
+                        require(self.one("SELECT COUNT(*) FROM shared_vehicles WHERE user_id=?",(uid,))[0]<MAX_SHARED_VEHICLES,409,"Shared garage is full.")
+                    self.db.execute("INSERT INTO shared_vehicles VALUES(?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET label=excluded.label,make=excluded.make,model=excluded.model",(uid,vid,label,make,model))
+                    return {"id":vid,"label":label,"make":make,"model":model}
             if method=="DELETE" and route==["me"]:
                 fields(b,("password",)); self.limit(("delete",uid),10,300)
                 row=self.one("SELECT salt,password_hash FROM accounts WHERE id=?",(uid,))
@@ -240,6 +292,12 @@ class Service:
                 self.db.execute("DELETE FROM accounts WHERE id=?",(uid,)); self.purge(); return {}
             if route and route[0]=="friends":
                 if method=="GET" and len(route)==1: return self.friends(uid)
+                if method=="GET" and len(route)==3 and route[2] in ("profile","garage"):
+                    target=route[1].lower()
+                    a,c=sorted((uid,target))
+                    require(ID.fullmatch(target) and self.one("SELECT 1 FROM friends WHERE a=? AND b=? AND accepted=1",(a,c)),404,"Friend profile not found.")
+                    vehicles=self.garage(target)
+                    return {"user":self.user(target),"garage":vehicles} if route[2]=="profile" else {"vehicles":vehicles}
                 self.limit(("friends",uid),60,300)
                 if method=="POST" and route==["friends","request"]:
                     fields(b,("handle",)); target=self.one("SELECT id FROM accounts WHERE handle=?",(handle_of(b),))
@@ -405,14 +463,17 @@ class HTTPService(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=True
 
-    def __init__(self, host, port, path, clock=time.time):
+    def __init__(self, host, port, path, clock=time.time, https_host=None):
         if host != "127.0.0.1":
             raise ValueError("Veloq's dev service binds only to IPv4 loopback.")
+        proxy_host=https_hostname(https_host) if https_host is not None else None
         super().__init__((host,port), Handler)
         self.service=Service(path,clock)
         self.slots=threading.BoundedSemaphore(12)
         p=self.server_address[1]
         self.allowed_hosts={f"localhost:{p}", f"127.0.0.1:{p}"}
+        if proxy_host is not None:
+            self.allowed_hosts.update((proxy_host,proxy_host+":443"))
         self.last_sweep=0
 
     def service_actions(self):
@@ -451,10 +512,14 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port",type=int,default=8765)
     p.add_argument("--db",type=Path,default=default_db())
+    p.add_argument("--https-host",help="Exact DNS hostname of an access-restricted HTTPS proxy, if it preserves Host.")
     args=p.parse_args()
+    if args.https_host is not None:
+        try: args.https_host=https_hostname(args.https_host)
+        except ValueError as e: p.error(str(e))
     args.db.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     if os.name=="posix": os.umask(0o077)
-    srv=HTTPService("127.0.0.1",args.port,str(args.db))
+    srv=HTTPService("127.0.0.1",args.port,str(args.db),https_host=args.https_host)
     print(f"Veloq development service: http://127.0.0.1:{srv.server_address[1]}/v1 (Ctrl+C to stop).", flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass

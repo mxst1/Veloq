@@ -13,7 +13,7 @@ import threading
 import unittest
 import uuid
 
-from veloq_server import HTTPService, PARTY_LIFE, SESSION_LIFE
+from veloq_server import HTTPService, PARTY_LIFE, SESSION_LIFE, MAX_SHARED_VEHICLES, https_hostname
 
 class API(unittest.TestCase):
     def setUp(self):
@@ -22,8 +22,8 @@ class API(unittest.TestCase):
         self.now=1800000000
         self.start()
 
-    def start(self):
-        self.server=HTTPService("127.0.0.1",0,self.path,lambda:self.now)
+    def start(self, https_host=None):
+        self.server=HTTPService("127.0.0.1",0,self.path,lambda:self.now,https_host=https_host)
         self.port=self.server.server_address[1]
         self.thread=threading.Thread(target=self.server.serve_forever,kwargs={"poll_interval":.02},daemon=True)
         self.thread.start()
@@ -79,7 +79,8 @@ class API(unittest.TestCase):
         self.stop(); self.start()
         self.assertEqual(self.req("GET","me",token=b)["displayName"],"My car")
         export=self.req("GET","me/export",token=a)
-        self.assertEqual(set(export),{"user","summaries","friends"})
+        self.assertEqual(set(export),{"user","summaries","friends","garage"})
+        self.assertEqual(export["garage"],[])
         with closing(sqlite3.connect(self.path)) as db:
             digests={r[0] for r in db.execute("SELECT digest FROM sessions")}
             self.assertNotIn(a,digests); self.assertNotIn(b,digests)
@@ -102,6 +103,90 @@ class API(unittest.TestCase):
         self.assertEqual([x["id"] for x in self.req("GET","friends",token=b)["friends"]],[aid])
         self.req("DELETE","friends/"+bid.upper(),token=a)
         self.assertEqual(self.req("GET","friends",token=b)["friends"],[])
+
+    def test_shared_garage_private_by_default_and_friends_only(self):
+        a,aid=self.reg("alpha"); b,bid=self.reg("beta"); c,_=self.reg("charlie")
+        vid=str(uuid.uuid4()); own="me/garage/"+vid.upper(); profile="friends/"+aid.upper()+"/profile"
+        self.assertEqual(self.req("GET","me/garage",token=a),{"vehicles":[]})
+        self.req("GET",profile,token=b,expect=404)
+        self.req("POST","friends/request",{"handle":"beta"},a)
+        self.req("GET",profile,token=b,expect=404)
+        data={"label":"  The blue car  ","make":"Example","model":"Touring"}
+        for invalid in ({**data,"vin":"private"},{**data,"photo":"private"},
+                        {**data,"label":"   "},{**data,"make":"x"*61},
+                        {**data,"model":"x\nprivate"},{**data,"model":None}):
+            self.req("PUT",own,invalid,a,expect=400)
+        self.req("PUT","me/garage/not-a-uuid",data,a,expect=400)
+        self.req("PUT",own,data,expect=401)
+        expected={"id":vid,"label":"The blue car","make":"Example","model":"Touring"}
+        self.assertEqual(self.req("PUT",own,data,a),expected)
+        self.req("GET",profile,token=b,expect=404)
+        self.req("POST","friends/accept",{"id":aid},b)
+        self.assertEqual(self.req("GET",profile,token=b),{"user":{"id":aid,"handle":"alpha","displayName":"Alpha"},"garage":[expected]})
+        self.assertEqual(self.req("GET","friends/"+aid+"/garage",token=b),{"vehicles":[expected]})
+        self.req("GET",profile,token=c,expect=404)
+        self.req("GET",profile,expect=401)
+        self.req("PATCH","me",{"displayName":"New profile"},a)
+        edited={**expected,"label":"Renamed car","make":"","model":""}
+        self.assertEqual(self.req("PUT",own,{k:edited[k] for k in ("label","make","model")},a),edited)
+        self.assertEqual(self.req("GET",profile,token=b)["user"]["displayName"],"New profile")
+        self.assertEqual(self.req("GET",profile,token=b)["garage"],[edited])
+        # Same UUID under another owner is isolated, not an overwrite.
+        self.req("PUT",own,{"label":"Other person's car","make":"","model":""},b)
+        self.req("DELETE",own,token=b)
+        self.assertEqual(self.req("GET","me/garage",token=a)["vehicles"],[edited])
+        self.stop(); self.start()
+        self.assertEqual(self.req("GET","me/export",token=a)["garage"],[edited])
+        self.req("DELETE",own,token=a)
+        self.req("DELETE",own,token=a)
+        self.assertEqual(self.req("GET",profile,token=b)["garage"],[])
+        self.req("PUT",own,data,a)
+        self.req("DELETE","friends/"+bid,token=a)
+        self.req("GET",profile,token=b,expect=404)
+        self.req("DELETE","me",{"password":"testing-only-password"},a)
+        self.req("GET",profile,token=b,expect=404)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shared_vehicles WHERE user_id=?",(aid,)).fetchone()[0],0)
+
+    def test_shared_garage_quota_and_edit(self):
+        a,_=self.reg("alpha"); body={"label":"Car","make":"","model":""}
+        ids=[str(uuid.uuid4()) for _ in range(MAX_SHARED_VEHICLES)]
+        for vid in ids: self.req("PUT","me/garage/"+vid,body,a)
+        self.req("PUT","me/garage/"+str(uuid.uuid4()),body,a,expect=409)
+        self.req("PUT","me/garage/"+ids[0],{**body,"label":"Edited"},a)
+        self.assertEqual(len(self.req("GET","me/garage",token=a)["vehicles"]),MAX_SHARED_VEHICLES)
+        self.req("DELETE","me/garage/"+ids[0],token=a)
+        self.req("PUT","me/garage/"+str(uuid.uuid4()),body,a)
+
+    def test_existing_v1_database_additive_garage_upgrade(self):
+        a,aid=self.reg("alpha"); b,bid=self.reg("beta")
+        self.req("POST","friends/request",{"handle":"beta"},a)
+        self.req("POST","friends/accept",{"id":aid},b)
+        self.stop()
+        # Simulate the previous release's schema in this temporary fixture only.
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("DROP TABLE shared_vehicles"); db.commit()
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0],1)
+        self.start()
+        self.assertEqual(self.req("GET","me",token=a)["id"],aid)
+        self.assertEqual(self.req("GET","friends",token=a)["friends"][0]["id"],bid)
+        self.assertEqual(self.req("GET","me/garage",token=a),{"vehicles":[]})
+
+    def test_private_https_proxy_host_is_exact_and_optional(self):
+        for invalid in ("*.ts.net","https://byte.example.ts.net","byte.example.ts.net:443","byte.example.ts.net.","127.0.0.1","localhost","bad_host.ts.net","-bad.ts.net","bad..ts.net"):
+            with self.assertRaises(ValueError): https_hostname(invalid)
+        self.assertEqual(https_hostname("Byte.example.ts.net"),"byte.example.ts.net")
+        host="byte.example.ts.net"
+        a,_=self.reg("alpha")
+        self.req("GET","me",token=a,extra={"Host":host},expect=400)
+        self.stop(); self.start(https_host=host)
+        self.assertEqual(self.server.server_address[0],"127.0.0.1")
+        for allowed in (host,host.upper()+":443"):
+            self.assertEqual(self.req("GET","me",token=a,extra={"Host":allowed})["handle"],"alpha")
+        for invalid in (host+".attacker.test","evil."+host,host+":444","another.example.ts.net"):
+            self.req("GET","me",token=a,extra={"Host":invalid},expect=400)
+        self.req("GET","me",extra={"Host":host,"Tailscale-User-Login":"forged@example.test","X-Forwarded-User":"alpha"},expect=401)
+        self.req("GET","me",token=a,extra={"Host":host,"Origin":"https://"+host},expect=403)
 
     def test_member_only_locations_stop_leave_stale(self):
         a,aid,b,bid,p=self.party(); c,_=self.reg("charlie"); path="parties/"+p["id"]
@@ -149,6 +234,25 @@ class API(unittest.TestCase):
         self.req("GET",path,token=a,expect=404)
         self.now+=SESSION_LIFE
         self.req("GET","me",token=b,expect=401)
+
+    def test_invite_preview_no_live_data_and_session_account_revocation(self):
+        a,aid,b,bid,p=self.party(); c,_=self.reg("charlie"); path="parties/"+p["id"]
+        for token in (a,b):
+            self.req("PUT",path+"/sharing",{"enabled":True},token)
+            self.req("PUT",path+"/location",{"lat":12.345,"lon":-76.543,"at":self.now},token)
+        preview=self.req("GET","parties/preview/"+p["code"],token=c)
+        self.assertEqual(set(preview),{"host","name","memberCount","memberNames","expiresAt"})
+        self.req("GET",path,token=c,expect=404)
+        other=self.req("POST","login",{"handle":"alpha","password":"testing-only-password"})["token"]
+        self.req("DELETE","session",token=a)
+        members={m["user"]["id"]:m for m in self.req("GET",path,token=b)["members"]}
+        self.assertFalse(members[aid]["sharing"])
+        self.assertIsNone(members[aid]["location"])
+        self.assertTrue(members[bid]["sharing"])
+        self.req("DELETE","me",{"password":"testing-only-password"},b)
+        remaining=self.req("GET",path,token=other)["members"]
+        self.assertEqual([m["user"]["id"] for m in remaining],[aid])
+        self.req("GET",path,token=b,expect=401)
 
     def test_account_removal_ends_host_party_and_relationships(self):
         a,aid,b,bid,p=self.party()

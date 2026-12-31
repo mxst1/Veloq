@@ -44,5 +44,43 @@ final class SocialRulesTests: XCTestCase {
         XCTAssertTrue(page.items[0].deleted)
         XCTAssertNil(page.items[0].distanceM)
     }
+    func testExplicitGarageCardContainsOnlyReviewedFields() throws {
+        var car = Vehicle()
+        car.make = "Mazda"; car.model = "MX-5"; car.nickname = "  Roadster  "
+        car.year = "2026"; car.trim = "Private trim"; car.modifications = "Private notes"
+        car.photo = Data("private photo".utf8); car.power = "private power"
+        let card = SocialGarageVehicle(vehicle:car)
+        XCTAssertEqual(card.id,car.id.uuidString.lowercased())
+        XCTAssertEqual(card.publishFields,["label":"Roadster","make":"Mazda","model":"MX-5"])
+        XCTAssertTrue(card.valid)
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(card)) as? [String:Any])
+        XCTAssertEqual(Set(encoded.keys),Set(["id","label","make","model"]))
+        XCTAssertFalse(SocialGarageVehicle(id:card.id,label:"\n",make:"",model:"").valid)
+        XCTAssertFalse(SocialGarageVehicle(id:card.id,label:"Private\naddress",make:"",model:"").valid)
+        XCTAssertFalse(SocialGarageVehicle(id:card.id,label:String(repeating:"x",count:61),make:"",model:"").valid)
+        XCTAssertFalse(SocialGarageVehicle(id:"not-a-uuid",label:"Roadster",make:"",model:"").valid)
+    }
+    func testFriendProfileAndExportDecodeOptionalSharedCards() throws {
+        let data = Data(#"{"user":{"id":"friend","handle":"roadster","displayName":"Driver"},"garage":[{"id":"11111111-1111-4111-8111-111111111111","label":"Weekend car","make":"Mazda","model":"MX-5"}]}"#.utf8)
+        let profile = try JSONDecoder().decode(SocialFriendProfile.self,from:data)
+        XCTAssertEqual(profile.garage.first?.detail,"Mazda MX-5")
+        XCTAssertEqual(profile.user.id,"friend")
+        let base = #""user":{"id":"friend","handle":"roadster","displayName":"Driver"},"friends":{"friends":[],"incoming":[],"outgoing":[]},"summaries":[]"#
+        let old = try JSONDecoder().decode(SocialArchive.self,from:Data(("{"+base+"}").utf8))
+        XCTAssertNil(old.garage)
+        let next = try JSONDecoder().decode(SocialArchive.self,from:Data(("{"+base+#", "garage":[{"id":"11111111-1111-4111-8111-111111111111","label":"Weekend car","make":"Mazda","model":"MX-5"}]}"#).utf8))
+        XCTAssertEqual(next.garage?.first?.label,"Weekend car")
+    }
+    func testPartyBoardHidesPrivateStaleAndExpiredPins() {
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        let pin = SocialFix(lat:1,lon:1,at:now.timeIntervalSince1970-2)
+        let old = SocialFix(lat:1,lon:1,at:now.timeIntervalSince1970-31)
+        let live = SocialMember(user:.init(id:"a",handle:"a",displayName:"A"),sharing:true,location:pin)
+        let stale = SocialMember(user:.init(id:"b",handle:"b",displayName:"B"),sharing:true,location:old)
+        let privateMember = SocialMember(user:.init(id:"c",handle:"c",displayName:"C"),sharing:false,location:pin)
+        let party = SocialParty(id:"party",name:"Meetup",code:"AB12CD34",hostID:"a",expiresAt:now.timeIntervalSince1970+10,members:[live,stale,privateMember])
+        XCTAssertEqual(party.liveMembers(at:now).map(\.id),["a"])
+        XCTAssertTrue(party.liveMembers(at:now.addingTimeInterval(11)).isEmpty)
+    }
 }
 

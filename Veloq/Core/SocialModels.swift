@@ -20,6 +20,10 @@ struct SocialMember: Codable, Identifiable {
     let sharing: Bool
     let location: SocialFix?
     var id: String { user.id }
+    func liveFix(at now: Date) -> SocialFix? {
+        guard sharing, let location, location.isFresh(at: now) else { return nil }
+        return location
+    }
 }
 struct SocialParty: Codable, Identifiable {
     let id: String
@@ -28,6 +32,10 @@ struct SocialParty: Codable, Identifiable {
     let hostID: String
     let expiresAt: Double
     let members: [SocialMember]
+    func liveMembers(at now: Date) -> [SocialMember] {
+        guard expiresAt > now.timeIntervalSince1970 else { return [] }
+        return members.filter { $0.liveFix(at: now) != nil }
+    }
 }
 struct SocialPreview: Codable {
     let name: String
@@ -54,7 +62,39 @@ struct SocialSummary: Codable, Identifiable {
     let distanceM: Double?
 }
 struct SocialSummaryPage: Decodable { let items: [SocialSummary]; let next: Int; let more: Bool }
-struct SocialArchive: Codable { let user: SocialUser; let friends: SocialFriends; let summaries: [SocialSummary] }
+/// Explicitly published fields only. A private Vehicle's photo, notes, year,
+/// specifications, and linked drives can never be serialized by this type.
+struct SocialGarageVehicle: Codable, Equatable, Identifiable {
+    let id: String
+    var label: String
+    var make: String
+    var model: String
+
+    init(id: String, label: String, make: String, model: String) {
+        self.id = id.lowercased()
+        self.label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.make = make.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    init(vehicle: Vehicle) {
+        self.init(id: vehicle.id.uuidString, label: vehicle.name, make: vehicle.make, model: vehicle.model)
+    }
+    var valid: Bool {
+        UUID(uuidString: id) != nil && !label.isEmpty && [label, make, model].allSatisfy {
+            $0.unicodeScalars.count <= 60 && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        }
+    }
+    var detail: String { [make, model].filter { !$0.isEmpty }.joined(separator: " ") }
+    var publishFields: [String: String] { ["label":label, "make":make, "model":model] }
+}
+struct SocialGarage: Codable { let vehicles: [SocialGarageVehicle] }
+struct SocialFriendProfile: Codable { let user: SocialUser; let garage: [SocialGarageVehicle] }
+struct SocialArchive: Codable {
+    let user: SocialUser
+    let friends: SocialFriends
+    let summaries: [SocialSummary]
+    let garage: [SocialGarageVehicle]?
+}
 
 enum SocialInvite {
     /// An incoming link can only pre-fill the preview. It cannot select a service, join, or publish.

@@ -13,6 +13,8 @@ struct SocialHub: View {
     @State private var showAccount = false
     @State private var showJoin = false
     @State private var showFriends = false
+    @State private var showGarage = false
+    @State private var showCreate = false
     @State private var showVault = false
     @State private var askLeave = false
     @State private var askShare = false
@@ -44,7 +46,10 @@ struct SocialHub: View {
         .onDisappear { social.visible(false) }
         .onChange(of:social.pendingCode) { _, _ in checkLink() }
         .onChange(of:moving) { _, isMoving in
-            if isMoving { showServer = false; showAuth = false; showAccount = false; showFriends = false; showVault = false; showJoin = false; askShare = false }
+            if isMoving {
+                showServer = false; showAuth = false; showAccount = false; showFriends = false
+                showGarage = false; showCreate = false; showVault = false; showJoin = false; askShare = false
+            }
         }
         .onChange(of:social.user?.id) { _, value in if value != nil { showAuth = false; checkLink() } }
         .refreshable { await social.refresh(forceFriends:true) }
@@ -52,6 +57,8 @@ struct SocialHub: View {
         .sheet(isPresented:$showAuth) { SocialAuthForm() }
         .sheet(isPresented:$showAccount) { SocialAccountForm() }
         .sheet(isPresented:$showFriends) { SocialFriendsView() }
+        .sheet(isPresented:$showGarage) { SocialGarageView() }
+        .sheet(isPresented:$showCreate) { SocialCreateForm() }
         .sheet(isPresented:$showVault) { SocialVaultView() }
         .sheet(isPresented:$showJoin) { SocialJoinForm(code:$code) }
         .alert("Crew", isPresented:Binding(get:{social.message != nil},set:{if !$0 { social.message = nil }})) {
@@ -62,7 +69,7 @@ struct SocialHub: View {
                 if !moving { Task { await social.startSharing(for:recorder.current?.state == .recording ? recorder.current?.id : nil) } }
             }
             Button("Cancel",role:.cancel) {}
-        } message:{ Text("Only fresh fixes from an active drive are sent to this server while Veloq is open. Party members can see the latest pin. Your route history is not shared.") }
+        } message:{ Text("Everyone in this party, including people who later join using the invite code, can see your latest pin. Fresh fixes from an active drive are sent only while Veloq is open. No route history is shared. Use trusted invites; Apple Maps displays the pins.") }
         .confirmationDialog(isHost ? "End the party for everyone?" : "Leave this party?", isPresented:$askLeave,titleVisibility:.visible) {
             Button(isHost ? "End party" : "Leave party",role:.destructive) { Task { await social.leave() } }
             Button("Cancel",role:.cancel) {}
@@ -106,11 +113,36 @@ struct SocialHub: View {
     }
     @ViewBuilder private var signedIn: some View {
         if let me = social.user {
-            Button { showAccount = true } label:{
-                HStack { Image(systemName:"person.crop.circle").font(.title2); VStack(alignment:.leading) {
-                    Text(me.displayName).font(.headline); Text("@" + me.handle).font(.caption).foregroundStyle(p.muted)
-                }; Spacer(); Image(systemName:"chevron.right").font(.caption) }
-            }.buttonStyle(.plain).disabled(moving)
+            SocialPanel {
+                Button { showAccount = true } label:{
+                    HStack(spacing:12) {
+                        SocialAvatar(user:me)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(me.displayName).font(.title2.bold()).lineLimit(1)
+                            Text("@" + me.handle).font(.caption).foregroundStyle(p.muted)
+                        }
+                        Spacer(); Image(systemName:"chevron.right").font(.caption).foregroundStyle(p.muted)
+                    }
+                }.buttonStyle(.plain).disabled(moving).accessibilityLabel("My profile")
+                Divider()
+                HStack(spacing:4) {
+                    Button { showFriends = true } label: {
+                        VStack(alignment:.leading,spacing:6) {
+                            Caption("Friends").foregroundStyle(p.muted)
+                            Text("\(social.friends.friends.count)").font(.title2.bold()).monospacedDigit()
+                            Text(social.friends.incoming.isEmpty ? "View friends" : "\(social.friends.incoming.count) pending").font(.caption).foregroundStyle(p.accent)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.buttonStyle(.plain).disabled(moving).accessibilityLabel("Friends")
+                    Divider().frame(height:56)
+                    Button { showGarage = true } label: {
+                        VStack(alignment:.leading,spacing:6) {
+                            Caption("Shared garage").foregroundStyle(p.muted)
+                            Image(systemName:"car.2.fill").font(.title2.weight(.semibold))
+                            Text("Friends only").font(.caption).foregroundStyle(p.accent)
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,12)
+                    }.buttonStyle(.plain).disabled(moving).accessibilityLabel("Shared garage")
+                }
+            }
         }
         if !social.connected { Label("Server unavailable. Showing the last update.",systemImage:"wifi.slash").font(.footnote).foregroundStyle(p.muted) }
         if let party = social.party {
@@ -124,15 +156,10 @@ struct SocialHub: View {
                 Caption("Temporary party").foregroundStyle(p.muted)
                 Text("Who's driving?").font(.title2.bold())
                 Text("Create a private party and send the invite, or preview a friend's code before joining.").font(.subheadline).foregroundStyle(p.muted)
-                PrimaryAction(title:"Create party",icon:"person.2.badge.plus") { Task { await social.enter(create:true) } }.disabled(social.busy || moving)
+                PrimaryAction(title:"Create party",icon:"person.2.badge.plus") { showCreate = true }.disabled(social.busy || moving)
                 Button("Join by code") { showJoin = true }.buttonStyle(.bordered).disabled(social.busy || moving)
             }
         }
-        Button { showFriends = true } label:{
-            HStack { Label("Friends",systemImage:"person.2"); Spacer()
-                if !social.friends.incoming.isEmpty { Text("\(social.friends.incoming.count) pending").font(.caption) }
-                Image(systemName:"chevron.right").font(.caption) }.padding(.vertical,8)
-        }.buttonStyle(.plain).disabled(moving)
         Divider()
         Button { showVault = true } label:{
             HStack { Label("Saved summaries",systemImage:"tray.full"); Spacer(); Image(systemName:"chevron.right").font(.caption) }
@@ -140,9 +167,25 @@ struct SocialHub: View {
     }
     private func partyCard(_ party: SocialParty) -> some View {
         SocialPanel {
-            HStack { Caption(isHost ? "Hosting" : "In party"); Spacer(); Text("Private").font(.caption) }.foregroundStyle(p.muted)
+            HStack {
+                Caption(isHost ? "Hosting" : "In party"); Spacer()
+                Label("\(party.members.count) / 12",systemImage:"person.2.fill").font(.caption.monospacedDigit())
+            }.foregroundStyle(p.muted)
             Text(party.name).font(.title2.bold())
             HStack { Image(systemName:"clock"); Text("Expires " + Date(timeIntervalSince1970:party.expiresAt).formatted(date:.omitted,time:.shortened)) }.font(.footnote).foregroundStyle(p.muted)
+            Divider()
+            let shareStatus = social.sharingRequested ? (social.sharing ? "Your location sharing is on" : "Turning sharing on…") : "Your location sharing is off"
+            Label(shareStatus,systemImage:social.sharingRequested ? "location.fill" : "location.slash").font(.headline)
+                .accessibilityLabel(shareStatus)
+                .accessibilityIdentifier("crew-sharing-status")
+            if let note = social.shareNote { Text(note).font(.footnote).foregroundStyle(p.muted) }
+            if social.sharingRequested {
+                Button("Stop sharing",role:.destructive) { social.stopSharing() }.buttonStyle(.borderedProminent)
+            } else {
+                Button("Share my live location") { askShare = true }.buttonStyle(.bordered).disabled(moving || !social.sharingCanStart)
+            }
+            Text("Sharing stops when you close Veloq or finish your drive.").font(.caption).foregroundStyle(p.muted)
+            Divider()
             if let link = SocialInvite.link(for:party.code) {
                 ShareLink(item:link, message:Text("Join my Veloq party. Code: " + party.code)) {
                     Label("Invite",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity,minHeight:42)
@@ -158,28 +201,23 @@ struct SocialHub: View {
                 } label:{ Image(systemName:copiedCode == party.code ? "checkmark" : "square.on.square").frame(width:40,height:44) }
                 .accessibilityLabel(copiedCode == party.code ? "Party code copied" : "Copy party code").disabled(moving)
             }
+            Text("Anyone with this code can join before the party expires. Share with people you trust.").font(.caption).foregroundStyle(p.muted)
             Divider()
-            SocialPartyMap(party:party)
-            VStack(alignment:.leading,spacing:9) {
-                ForEach(party.members) { m in
-                    HStack {
-                        Image(systemName:m.id == party.hostID ? "crown" : "person")
-                        Text(m.user.displayName).font(.subheadline)
-                        Spacer()
-                        Text(m.sharing && m.location?.isFresh(at:Date()) == true ? "Live pin" : "No pin").font(.caption)
-                    }
-                }
-            }
+            SocialPartyMap(party:party,connected:social.connected,viewerID:social.user?.id,localSharing:social.sharing)
             Divider()
-            Label(social.sharing ? "Your location sharing is on" : "Your location sharing is off",systemImage:social.sharing ? "location.fill" : "location.slash").font(.headline)
-            if let note = social.shareNote { Text(note).font(.footnote).foregroundStyle(p.muted) }
-            if social.sharing {
-                Button("Stop sharing",role:.destructive) { social.stopSharing() }.buttonStyle(.borderedProminent)
-            } else {
-                Button("Share my live location") { askShare = true }.buttonStyle(.bordered).disabled(moving || social.busy)
-            }
             Button(isHost ? "End party" : "Leave party",role:.destructive) { askLeave = true }.font(.footnote).disabled(social.busy)
         }
+    }
+}
+
+private struct SocialAvatar: View {
+    @Environment(\.palette) private var p
+    let user: SocialUser
+    var body: some View {
+        let initial = user.displayName.first.map { String($0).uppercased() } ?? "?"
+        Text(initial).font(.title2.weight(.heavy)).foregroundStyle(p.accent)
+            .frame(width:48,height:48).background(p.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+            .accessibilityHidden(true)
     }
 }
 
@@ -194,22 +232,84 @@ private struct SocialPanel<Content: View>: View {
 }
 
 private struct SocialPartyMap: View {
+    @Environment(\.palette) private var p
     let party: SocialParty
+    let connected: Bool
+    let viewerID: String?
+    let localSharing: Bool
     var body: some View {
-        TimelineView(.periodic(from:.now, by:5)) { time in
-            let pins = party.members.filter { $0.sharing && $0.location?.isFresh(at:time.date) == true }
-            if pins.isEmpty {
-                Label("No live pins. Everyone joins privately.",systemImage:"map").font(.footnote)
-            } else {
-                Map(interactionModes:[]) {
-                    ForEach(pins) { member in
-                        if let loc = member.location {
-                            Marker(member.user.displayName,coordinate:CLLocationCoordinate2D(latitude:loc.lat,longitude:loc.lon))
+        TimelineView(.periodic(from:.now, by:2)) { time in
+            let pins = connected ? party.liveMembers(at:time.date).filter { $0.id != viewerID || localSharing } : []
+            VStack(alignment:.leading,spacing:12) {
+                HStack {
+                    Caption("Crew map"); Spacer()
+                    Label("\(pins.count) live",systemImage:"location.fill").font(.caption)
+                        .foregroundStyle(pins.isEmpty ? p.muted : p.accent)
+                }
+                if pins.isEmpty {
+                    VStack(spacing:9) {
+                        Image(systemName:"map").font(.largeTitle).foregroundStyle(p.muted)
+                        Text(connected ? "No live pins" : "Map offline").font(.headline)
+                        Text(connected ? "Everyone joins privately." : "Waiting for a current update.").font(.caption).foregroundStyle(p.muted)
+                    }.frame(maxWidth:.infinity,minHeight:116).background(p.paper,in:RoundedRectangle(cornerRadius:8))
+                    .accessibilityElement(children:.combine)
+                    .accessibilityIdentifier("crew-map-empty")
+                } else {
+                    Map(interactionModes:[]) {
+                        ForEach(pins) { member in
+                            if let loc = member.liveFix(at:time.date) {
+                                Marker(member.user.displayName,coordinate:CLLocationCoordinate2D(latitude:loc.lat,longitude:loc.lon))
+                            }
+                        }
+                    }.frame(height:200).clipShape(RoundedRectangle(cornerRadius:8)).accessibilityLabel("Party map, \(pins.count) live pins")
+                }
+                ForEach(party.members) { m in
+                    HStack(spacing:9) {
+                        Image(systemName:m.id == party.hostID ? "crown" : "person")
+                            .foregroundStyle(p.muted).frame(width:22)
+                        VStack(alignment:.leading,spacing:2) {
+                            Text(m.user.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(m.id == party.hostID ? "Host" : "Member").font(.caption2).foregroundStyle(p.muted)
+                        }
+                        Spacer()
+                        if let loc = pins.first(where:{$0.id == m.id})?.location {
+                            let age = max(0, Int(time.date.timeIntervalSince1970-loc.at))
+                            Label("\(age)s ago",systemImage:"location.fill").font(.caption.monospacedDigit()).foregroundStyle(p.accent)
+                        } else {
+                            Label(!connected ? "Offline" : (m.id == viewerID && !localSharing ? "Off locally" : (m.sharing ? "Waiting for pin" : "Private")),systemImage:"location.slash")
+                                .font(.caption).foregroundStyle(p.muted)
                         }
                     }
-                }.frame(height:180).clipShape(RoundedRectangle(cornerRadius:8)).accessibilityLabel("Party map, \(pins.count) live pins")
+                }
+                Text("Pins are approximate, expire after 30 seconds, and are not for navigation.").font(.caption).foregroundStyle(p.muted)
             }
         }
+    }
+}
+
+private struct SocialCreateForm: View {
+    @EnvironmentObject private var s: SocialStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    var body: some View {
+        NavigationStack { Form {
+            Section("Name your drive") {
+                TextField("e.g. Sunday cruise",text:$name).textContentType(.nickname)
+                Text("Optional, up to 48 characters.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Private party") {
+                Label("Up to 12 members · expires in 2 hours",systemImage:"person.2")
+                Label("Invite code required",systemImage:"lock")
+                Label("Location is off by default",systemImage:"location.slash")
+                Text("Anyone with the code can join and preview member display names. Only members who choose to share are shown on the map.").font(.footnote)
+            }
+            Section {
+                Button("Create private party") { Task { await s.enter(create:true,name:name); if s.party != nil { dismiss() } } }
+                    .disabled(s.busy || name.trimmingCharacters(in:.whitespacesAndNewlines).unicodeScalars.count > 48)
+            }
+        }.navigationTitle("New group drive").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+        .modifier(SocialSheetError()) }
     }
 }
 
@@ -294,7 +394,7 @@ private struct SocialAccountForm: View {
                     SecureField("Confirm password", text:$password).textContentType(.password)
                     Button("Permanently delete account",role:.destructive) { confirm = true }.disabled(s.busy || password.isEmpty)
                 } else { Button("Delete account…",role:.destructive) { deleting = true } }
-            } header:{ Text("Account") } footer:{ Text("Server account deletion removes its profile, friendships, memberships and saved summaries. Your local logbook stays on this iPhone.") }
+            } header:{ Text("Account") } footer:{ Text("Server account deletion removes its profile, friendships, memberships, shared vehicle cards and saved summaries. Your local logbook stays on this iPhone.") }
         }.navigationTitle("Profile").onAppear { name = s.user?.displayName ?? "" }
         .fileExporter(isPresented:$exporting,document:exportDoc,contentType:.json,defaultFilename:"Veloq-account") { result in
             if case let .failure(error) = result { s.message = error.localizedDescription }
@@ -330,7 +430,11 @@ private struct SocialFriendsView: View {
             } }
             Section("Friends") {
                 if s.friends.friends.isEmpty { Text("No friends yet. Send someone a request by handle.").foregroundStyle(.secondary) }
-                ForEach(s.friends.friends) { u in row(u).swipeActions { Button("Remove",role:.destructive) { Task { await s.friend("remove",argument:u.id) } } } }
+                ForEach(s.friends.friends) { u in
+                    NavigationLink { SocialFriendProfileView(friend:u) } label:{ row(u) }
+                    .accessibilityIdentifier("crew-friend-\(u.handle)")
+                    .swipeActions { Button("Remove",role:.destructive) { Task { await s.friend("remove",argument:u.id) } } }
+                }
             }
             if !s.friends.outgoing.isEmpty { Section("Sent requests") {
                 ForEach(s.friends.outgoing) { u in HStack { row(u); Spacer(); Button("Cancel") { Task { await s.friend("remove",argument:u.id) } }.buttonStyle(.bordered) } }
@@ -339,7 +443,208 @@ private struct SocialFriendsView: View {
         .modifier(SocialSheetError()) }
     }
     func row(_ u:SocialUser) -> some View {
-        VStack(alignment:.leading){ Text(u.displayName).font(.headline); Text("@" + u.handle).font(.caption).foregroundStyle(.secondary) }
+        HStack(spacing:10) {
+            SocialAvatar(user:u)
+            VStack(alignment:.leading){ Text(u.displayName).font(.headline); Text("@" + u.handle).font(.caption).foregroundStyle(.secondary) }
+        }.padding(.vertical,3)
+    }
+}
+
+private struct SocialGarageCardRow: View {
+    let card: SocialGarageVehicle
+    @Environment(\.palette) private var p
+    var body: some View {
+        HStack(spacing:12) {
+            Image(systemName:"car.side.fill").font(.title2).foregroundStyle(p.accent)
+                .frame(width:48,height:44).background(p.accent.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+            VStack(alignment:.leading,spacing:3) {
+                Text(card.label).font(.headline)
+                if !card.detail.isEmpty && card.detail != card.label { Text(card.detail).font(.caption).foregroundStyle(p.muted) }
+            }
+        }.padding(.vertical,4)
+    }
+}
+
+private struct SocialFriendProfileView: View {
+    @EnvironmentObject private var s: SocialStore
+    @Environment(\.palette) private var p
+    @Environment(\.scenePhase) private var phase
+    @State private var profile: SocialFriendProfile?
+    @State private var loaded = false
+    @State private var askRemove = false
+    @Environment(\.dismiss) private var dismiss
+    let friend: SocialUser
+    private var stillFriend: Bool { s.friends.friends.contains { $0.id == friend.id } }
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) {
+                if let profile, stillFriend, phase == .active, s.hasSession {
+                    SocialPanel {
+                        HStack(spacing:12) {
+                            SocialAvatar(user:profile.user)
+                            VStack(alignment:.leading) {
+                                Text(profile.user.displayName).font(.title2.bold())
+                                Text("@"+profile.user.handle).font(.subheadline).foregroundStyle(p.muted)
+                            }
+                            Spacer()
+                        }
+                        Label("Friends",systemImage:"checkmark.seal.fill").font(.caption).foregroundStyle(p.accent)
+                    }
+                    SocialPanel {
+                        Caption("Shared garage").foregroundStyle(p.muted)
+                        if profile.garage.isEmpty { Text("No vehicle cards shared.").font(.subheadline).foregroundStyle(p.muted) }
+                        ForEach(profile.garage) { card in SocialGarageCardRow(card:card) }
+                        Text("Only vehicle cards chosen for friends appear here. Drive history and location are private.").font(.caption).foregroundStyle(p.muted)
+                    }
+                } else if !loaded && stillFriend && phase == .active {
+                    ProgressView("Loading profile…").frame(maxWidth:.infinity)
+                } else {
+                    ContentUnavailableView("Profile unavailable",systemImage:"lock",description:Text("The profile may be offline or no longer shared with you."))
+                }
+                if stillFriend {
+                    Button("Remove friend",role:.destructive) { askRemove = true }.font(.footnote).disabled(s.busy)
+                }
+            }.padding(18)
+        }.background(p.paper).navigationTitle("Driver profile").navigationBarTitleDisplayMode(.inline)
+        .task(id:phase) {
+            guard phase == .active else { profile = nil; return }
+            loaded = false
+            while !Task.isCancelled && stillFriend && s.hasSession {
+                let fresh = await s.friendProfile(friend.id)
+                guard !Task.isCancelled else { return }
+                profile = fresh; loaded = true
+                do { try await Task.sleep(nanoseconds:10_000_000_000) } catch { return }
+            }
+            profile = nil
+        }
+        .onDisappear { profile = nil }
+        .onChange(of:stillFriend) { _, value in if !value { profile = nil } }
+        .onChange(of:s.hasSession) { _, value in if !value { profile = nil } }
+        .confirmationDialog("Remove \(friend.displayName) from your friends?",isPresented:$askRemove,titleVisibility:.visible) {
+            Button("Remove friend",role:.destructive) { Task { await s.friend("remove",argument:friend.id); if !stillFriend { dismiss() } } }
+            Button("Cancel",role:.cancel) {}
+        } message:{ Text("You will lose access to each other's shared garage cards. Existing private group drives are separate.") }
+        .modifier(SocialSheetError())
+    }
+}
+
+private struct SocialGarageView: View {
+    @EnvironmentObject private var s: SocialStore
+    @EnvironmentObject private var recorder: Recorder
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var removing: SocialGarageVehicle?
+    private func shared(_ car: Vehicle) -> SocialGarageVehicle? {
+        s.sharedGarage.first { $0.id == car.id.uuidString.lowercased() }
+    }
+    private var remoteOnly: [SocialGarageVehicle] {
+        let localIDs = Set(recorder.garage.map { $0.id.uuidString.lowercased() })
+        return s.sharedGarage.filter { !localIDs.contains($0.id) }
+    }
+    var body: some View {
+        NavigationStack { List {
+            Section {
+                Label("Private by default",systemImage:"lock.fill").font(.headline)
+                Text("Publish vehicle cards only for accepted friends. Nothing is taken from your garage automatically. Photos, specifications, drive history and routes stay on this iPhone.").font(.footnote)
+            }
+            if s.garageLoaded, let owner = s.user?.id {
+                Section("Vehicles on this iPhone") {
+                    if recorder.garage.isEmpty { Text("Add a vehicle in the Garage tab first.").foregroundStyle(.secondary) }
+                    ForEach(recorder.garage) { car in
+                        let published = shared(car)
+                        NavigationLink {
+                            SocialGaragePublishForm(card:published ?? SocialGarageVehicle(vehicle:car),owner:owner,existing:published != nil)
+                        } label: {
+                            VStack(alignment:.leading,spacing:4) {
+                                SocialGarageCardRow(card:published ?? SocialGarageVehicle(vehicle:car))
+                                Label(published == nil ? "Private · choose details to publish" : "Visible to friends · edit card",systemImage:published == nil ? "lock" : "person.2.fill")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.accessibilityIdentifier("crew-garage-\(car.name)")
+                        .accessibilityValue(published == nil ? "Private" : "Visible to friends")
+                        .swipeActions {
+                            if let published { Button("Unpublish",role:.destructive) { removing = published } }
+                        }
+                    }
+                }
+                if !remoteOnly.isEmpty {
+                    Section {
+                        ForEach(remoteOnly) { card in
+                            HStack { SocialGarageCardRow(card:card); Spacer()
+                                Button("Unpublish",role:.destructive) { removing = card }.buttonStyle(.bordered).disabled(s.busy)
+                            }
+                        }
+                    } header:{ Text("Other published cards") } footer:{ Text("These cards are still visible to friends even though their local vehicle is not on this iPhone. Unpublish to remove them.") }
+                }
+                Section { Text("\(s.sharedGarage.count) of 25 cards published").font(.caption).foregroundStyle(.secondary) }
+            } else {
+                Section {
+                    if s.busy { ProgressView("Loading shared cards…") }
+                    else { Button("Load shared garage") { Task { await s.loadGarage() } } }
+                    Text("Connect to the server to check which cards are currently published before making changes.").font(.footnote)
+                }
+            }
+        }.navigationTitle("Shared garage").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { dismiss() } } }
+        .task(id:phase) { if phase == .active { await s.loadGarage() } }
+        .refreshable { await s.loadGarage() }
+        .confirmationDialog("Remove this card from your friends' view?",isPresented:Binding(get:{removing != nil},set:{if !$0 { removing = nil }}),titleVisibility:.visible) {
+            Button("Unpublish vehicle",role:.destructive) {
+                if let card = removing, let owner = s.user?.id { Task { await s.unpublishVehicle(card,owner:owner) } }
+                removing = nil
+            }
+            Button("Cancel",role:.cancel) {}
+        } message:{ Text("The local vehicle and its drives will not be removed.") }
+        .modifier(SocialSheetError()) }
+    }
+}
+
+private struct SocialGaragePublishForm: View {
+    @EnvironmentObject private var s: SocialStore
+    @Environment(\.dismiss) private var dismiss
+    let card: SocialGarageVehicle
+    let owner: String
+    let existing: Bool
+    @State private var label: String
+    @State private var make: String
+    @State private var model: String
+    @State private var askPublish = false
+    @State private var askUnpublish = false
+    init(card: SocialGarageVehicle, owner: String, existing: Bool) {
+        self.card = card; self.owner = owner; self.existing = existing
+        _label = State(initialValue:card.label); _make = State(initialValue:card.make); _model = State(initialValue:card.model)
+    }
+    private var draft: SocialGarageVehicle { SocialGarageVehicle(id:card.id,label:label,make:make,model:model) }
+    var body: some View {
+        Form {
+            Section("Friends-visible fields") {
+                TextField("Display label",text:$label).accessibilityIdentifier("crew-garage-label")
+                TextField("Make (optional)",text:$make)
+                TextField("Model (optional)",text:$model)
+                Text("Each field can be up to 60 characters. Do not include your plate, VIN, address or other identifying details.").font(.footnote)
+            }
+            Section("Card preview") { SocialGarageCardRow(card:draft) }
+            Section {
+                Text("Only these three text fields, and an opaque vehicle ID, will be sent to your chosen crew server. All current and future accepted friends can see this card until you unpublish it.").font(.footnote)
+                Button(existing ? "Update shared card" : "Review and publish") { askPublish = true }
+                    .disabled(s.busy || !s.garageLoaded || !draft.valid || (!existing && s.sharedGarage.count >= 25))
+                if existing {
+                    Button("Unpublish vehicle",role:.destructive) { askUnpublish = true }.disabled(s.busy || !s.garageLoaded)
+                }
+            }
+        }.navigationTitle(existing ? "Edit shared vehicle" : "Publish vehicle").navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(existing ? "Update this card for all friends?" : "Publish this card to your friends?",isPresented:$askPublish,titleVisibility:.visible) {
+            Button(existing ? "Update for friends" : "Publish to friends") {
+                let reviewed = draft
+                Task { if await s.publishVehicle(reviewed,owner:owner) { dismiss() } }
+            }
+            Button("Cancel",role:.cancel) {}
+        } message:{ Text("\(draft.label)\n\(draft.detail)\nPhotos, specifications and drives are not included.") }
+        .confirmationDialog("Unpublish this vehicle card?",isPresented:$askUnpublish,titleVisibility:.visible) {
+            Button("Remove shared card",role:.destructive) { Task { if await s.unpublishVehicle(card,owner:owner) { dismiss() } } }
+            Button("Cancel",role:.cancel) {}
+        } message:{ Text("Your local vehicle and drives stay on this iPhone.") }
+        .modifier(SocialSheetError())
     }
 }
 private struct SocialJoinForm: View {

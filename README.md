@@ -20,7 +20,7 @@ Open a saved drive for its recap and recorded-route timeline. The **Share drive 
 
 Trip options can arm one foreground, motion-triggered recording or open a private, pre-declared authorized-course session. Course review displays uncertainty ranges after recording, never live timing or road-racing comparisons.
 
-Social is optional. Run the private development service in `server/` to try accounts, friend requests, temporary group parties and explicitly opted-in live position sharing. The local recorder needs no server. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
+Social is optional. Crew supports accounts, friend requests, temporary group parties, explicitly opted-in live position sharing and friends-only access to vehicle labels you choose to publish. Run the private development service in `server/` and see [two-phone beta setup](SOCIAL-BETA.md). The local recorder needs no server. A separate vault lets you upload selected summaries (date, duration and distance only); it does not upload GPS routes or restore the local logbook.
 
 ## Run it
 
