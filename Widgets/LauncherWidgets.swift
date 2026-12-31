@@ -42,13 +42,18 @@ private struct LauncherBackground: View {
 
 struct QuickDriveWidget: Widget {
     var body: some WidgetConfiguration {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            // Opening the app on a vehicle screen is not supported. This
-            // launcher is designed for the iPhone Home Screen before driving.
+            // Building with the iOS 26 SDK lets us keep the phone-only
+            // launcher out of CarPlay's preferred widget locations.
             return configuration.disfavoredLocations([.carPlay], for: [.systemSmall])
         } else {
             return configuration
         }
+        #else
+        // Xcode 16's iOS 18 SDK does not define WidgetLocation.carPlay.
+        return configuration
+        #endif
     }
 
     private var configuration: some WidgetConfiguration {
