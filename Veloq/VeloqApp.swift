@@ -18,7 +18,22 @@ struct VeloqApp: App {
         _recorder = StateObject(wrappedValue: Recorder())
         #endif
     }
-    var body: some Scene { WindowGroup { Root().environmentObject(recorder) } }
+    var body: some Scene {
+        WindowGroup {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-ui-isolated"),
+               ProcessInfo.processInfo.arguments.contains("-qa-location-probe"),
+               !ProcessInfo.processInfo.arguments.contains("-qa-native-receiver"),
+               let testID = ProcessInfo.processInfo.environment["VELOQ_TEST_ID"].flatMap(UUID.init(uuidString:)) {
+                NativeLocationProbeView(folder: FileManager.default.temporaryDirectory.appendingPathComponent("test." + testID.uuidString))
+            } else {
+                Root().environmentObject(recorder)
+            }
+            #else
+            Root().environmentObject(recorder)
+            #endif
+        }
+    }
 }
 
 enum SectionTab: Hashable { case home, drive, history, garage, social }

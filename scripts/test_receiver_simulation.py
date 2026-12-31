@@ -75,6 +75,16 @@ class NativeReceiverVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Stale or out-of-route"):
             fixture.verify_database(self.path, LIVE)
 
+    def test_probe_success_is_diagnostic_not_a_native_pass(self):
+        stats = {"api": "test fixture", "updateEvents": 5, "freshAccurateDistinctLocations": 5,
+                 "measuredTravelMeters": 100, "movingSamplesNear20MPS": 4,
+                 "errors": [], "diagnosticFlags": []}
+        summary = fixture.probe_summary({"diagnosticOnly": True, "legacy": stats, "modern": stats, "passed": True})
+        self.assertNotIn("passed", summary)
+        self.assertEqual(summary["modern"]["movingSamplesNear20MPS"], 4)
+        with self.assertRaisesRegex(RuntimeError, "Invalid independent probe"):
+            fixture.probe_summary({"legacy": stats, "modern": stats})
+
 
 if __name__ == "__main__":
     unittest.main()

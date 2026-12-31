@@ -33,5 +33,6 @@ jobs:
             build/summary.json
             build/native-receiver.json
             build/native-receiver.log
+            build/native-receiver-probe.json
           retention-days: 5
 

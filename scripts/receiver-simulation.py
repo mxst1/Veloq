@@ -71,6 +71,41 @@ def wait_for(path, timeout):
     raise RuntimeError(f"Timed out waiting for {path.name} ({timeout}s).")
 
 
+def probe_summary(report):
+    require(report.get("diagnosticOnly") is True, "Invalid independent probe receipt.")
+    return {mode: {field: report[mode][field] for field in (
+        "api", "updateEvents", "freshAccurateDistinctLocations", "measuredTravelMeters",
+        "movingSamplesNear20MPS", "errors", "diagnosticFlags")}
+            for mode in ("legacy", "modern")}
+
+
+def independent_probe(call, device, output):
+    """A fresh, foreground process without Recorder sensors or MapKit.
+
+    This is diagnostic evidence ONLY; it may never satisfy the primary gate.
+    """
+    call("terminate", device, BUNDLE, required=False)
+    call("location", device, "clear")
+    call("location", device, "set", START)
+    time.sleep(1)
+    call("location", device, "start", "--speed=20", "--interval=1", START, END)
+    time.sleep(2)
+    container = pathlib.Path(call("get_app_container", device, BUNDLE, "data").stdout.strip())
+    require(container.is_absolute(), "Could not resolve the disposable probe's data container.")
+    token = str(uuid.uuid4()).upper()
+    folder = container / "tmp" / ("test." + token)
+    environment = dict(os.environ, SIMCTL_CHILD_VELOQ_TEST_ID=token)
+    call("launch", device, BUNDLE, "-ui-isolated", "-qa-location-probe", env=environment)
+    print("Independent receiver diagnostics: foreground legacy and modern location APIs, no map or background session.", flush=True)
+    receipt = folder / "native-probe.json"
+    wait_for(receipt, 45)
+    report = json.loads(receipt.read_text())
+    summary = probe_summary(report)
+    (output / "native-receiver-probe.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print("Independent receiver probe (diagnostic ONLY): " + json.dumps(summary), flush=True)
+    return summary
+
+
 def check(device, app, output):
     def call(*args, required=True, env=None, timeout=30):
         result = subprocess.run(["xcrun", "simctl", *args], capture_output=True, text=True,
@@ -123,6 +158,15 @@ def check(device, app, output):
     except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.TimeoutExpired) as error:
         result["error"] = str(error)
         print("Native receiver failed: " + str(error), file=sys.stderr, flush=True)
+        # Only troubleshoot an already-started primary recorder with no fresh
+        # live receipt. The primary result remains failed even if a probe sees
+        # locations; it does not exercise the normal Recorder/SQLite path.
+        if folder is not None and (folder / "native-ready").is_file() and not (folder / "native-live.json").is_file():
+            try:
+                result["independentProbe"] = independent_probe(call, device, output)
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as probe_error:
+                result["independentProbeError"] = str(probe_error)
+                print("Independent receiver probe failed: " + str(probe_error), file=sys.stderr, flush=True)
         # Keep system diagnostics bounded; the simulator and app data are disposable.
         try:
             diagnostic = call("spawn", device, "log", "show", "--style", "compact", "--last", "5m",

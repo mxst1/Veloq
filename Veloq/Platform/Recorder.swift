@@ -382,3 +382,133 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     #endif
 }
 
+#if DEBUG && targetEnvironment(simulator)
+/// Independent diagnostic only. No Recorder session, map, motion, route persistence or
+/// background session is used. A probe can never satisfy the native QA gate.
+@MainActor
+private final class NativeProbeStats {
+    let began = Date()
+    var updateEvents = 0
+    var nullLocations = 0
+    var errors: [String] = []
+    var diagnosticFlags = Set<String>()
+    private var previous: CLLocation?
+    private(set) var freshCount = 0
+    private(set) var movingMeters: Double = 0
+    private(set) var movingSamplesNear20MPS = 0
+    private var samples: [[String: Any]] = []
+
+    func add(_ location: CLLocation) {
+        let age = Date().timeIntervalSince(location.timestamp)
+        let elapsed = location.timestamp.timeIntervalSince(began)
+        let valid = elapsed >= 0 && (0...3).contains(age) && (0...35).contains(location.horizontalAccuracy)
+        let unique = previous.map { $0.timestamp < location.timestamp } ?? true
+        var entry: [String: Any] = ["secondsAfterProbeStart": elapsed, "ageSeconds": age,
+                                    "freshAccurate": valid && unique]
+        if location.horizontalAccuracy.isFinite { entry["horizontalAccuracy"] = location.horizontalAccuracy }
+        if location.speed.isFinite { entry["receiverSpeedMPS"] = location.speed }
+        if valid && unique {
+            freshCount += 1
+            if let previous {
+                let dt = location.timestamp.timeIntervalSince(previous.timestamp)
+                let travel = location.distance(from: previous)
+                if travel.isFinite && dt > 0 {
+                    movingMeters += travel
+                    let measured = travel / dt
+                    entry["displacementSpeedMPS"] = measured
+                    if (70...74).contains(measured * 3.6) { movingSamplesNear20MPS += 1 }
+                }
+            }
+            previous = location
+        }
+        samples.append(entry)
+    }
+    func report(api: String) -> [String: Any] {
+        ["api": api, "updateEvents": updateEvents, "nullLocations": nullLocations,
+         "freshAccurateDistinctLocations": freshCount, "measuredTravelMeters": movingMeters,
+         "movingSamplesNear20MPS": movingSamplesNear20MPS, "errors": errors,
+         "diagnosticFlags": diagnosticFlags.sorted(), "samples": samples]
+    }
+}
+
+@MainActor
+private final class NativeForegroundManagerProbe: NSObject, @preconcurrency CLLocationManagerDelegate {
+    let stats = NativeProbeStats()
+    let manager = CLLocationManager()
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.activityType = .other
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = kCLDistanceFilterNone
+        manager.pausesLocationUpdatesAutomatically = false
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        stats.updateEvents += 1
+        for location in locations { stats.add(location) }
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        stats.errors.append("Core Location error \((error as NSError).code)")
+    }
+    func stop() {
+        manager.stopUpdatingLocation()
+        manager.delegate = nil
+    }
+}
+
+@MainActor
+struct NativeLocationProbeView: View {
+    let folder: URL
+    var body: some View {
+        Text("Isolated native sensor diagnostics")
+            .task { await investigate() }
+    }
+    private func investigate() async {
+        // Run on a fresh foreground process without MapKit. The host grants
+        // permission only to its disposable simulator and supplies the route.
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { return }
+        let legacy = NativeForegroundManagerProbe()
+        let auth = legacy.manager.authorizationStatus
+        guard auth == .authorizedAlways || auth == .authorizedWhenInUse else { return }
+        legacy.manager.startUpdatingLocation()
+        try? await Task.sleep(for: .seconds(10))
+        legacy.stop()
+        let legacyReport = legacy.stats.report(api: "foreground CLLocationManager")
+        try? await Task.sleep(for: .seconds(1))
+
+        let modern = NativeProbeStats()
+        let stream = Task { @MainActor in
+            do {
+                for try await update in CLLocationUpdate.liveUpdates(.default) {
+                    guard !Task.isCancelled else { break }
+                    modern.updateEvents += 1
+                    if let location = update.location { modern.add(location) }
+                    else { modern.nullLocations += 1 }
+                    if #available(iOS 18.0, *) {
+                        if update.authorizationDenied { modern.diagnosticFlags.insert("authorizationDenied") }
+                        if update.authorizationDeniedGlobally { modern.diagnosticFlags.insert("authorizationDeniedGlobally") }
+                        if update.authorizationRestricted { modern.diagnosticFlags.insert("authorizationRestricted") }
+                        if update.insufficientlyInUse { modern.diagnosticFlags.insert("insufficientlyInUse") }
+                        if update.locationUnavailable { modern.diagnosticFlags.insert("locationUnavailable") }
+                        if update.accuracyLimited { modern.diagnosticFlags.insert("accuracyLimited") }
+                        if update.serviceSessionRequired { modern.diagnosticFlags.insert("serviceSessionRequired") }
+                    }
+                }
+            } catch {
+                if !Task.isCancelled { modern.errors.append(error.localizedDescription) }
+            }
+        }
+        try? await Task.sleep(for: .seconds(10))
+        stream.cancel()
+        let report: [String: Any] = ["diagnosticOnly": true, "authorization": auth.rawValue,
+                                     "legacy": legacyReport,
+                                     "modern": modern.report(api: "foreground CLLocationUpdate.liveUpdates")]
+        do {
+            let data = try JSONSerialization.data(withJSONObject: report)
+            try data.write(to: folder.appendingPathComponent("native-probe.json"), options: .atomic)
+        } catch { Logger(subsystem: "app.veloq.logbook", category: "Receiver QA").error("Independent receiver probe could not save its diagnostic result: \(error.localizedDescription)") }
+    }
+}
+#endif
+
