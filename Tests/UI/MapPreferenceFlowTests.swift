@@ -174,7 +174,11 @@ final class MapPreferenceFlowTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.navigationBars["Drive record"].waitForExistence(timeout: 8))
         let savedTimeline = app.sliders["Selected sample"]
-        XCTAssertTrue(savedTimeline.waitForExistence(timeout: 8))
+        for _ in 0..<6 where !savedTimeline.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.76)).press(forDuration: 0.05, thenDragTo:
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.40)))
+        }
+        XCTAssertTrue(savedTimeline.isHittable)
         XCTAssertTrue(savedTimeline.isEnabled, "The route must remain saved and scrub-able after switching to Apple Maps.")
         XCTAssertTrue(app.descendants(matching: .any)["apple-map-native"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(custom.exists, "An Apple map preference must not instantiate the custom renderer")

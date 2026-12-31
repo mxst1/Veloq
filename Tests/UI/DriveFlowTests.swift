@@ -42,7 +42,11 @@ final class DriveFlowTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.navigationBars["Drive record"].waitForExistence(timeout: 8))
         let timeline = app.sliders["Selected sample"]
-        XCTAssertTrue(timeline.waitForExistence(timeout: 8))
+        for _ in 0..<6 where !timeline.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.76)).press(forDuration: 0.05, thenDragTo:
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.40)))
+        }
+        XCTAssertTrue(timeline.isHittable)
         XCTAssertTrue(timeline.isEnabled)
         shot("04-history-detail")
         let driveActions = app.buttons["drive-actions"]
@@ -53,7 +57,12 @@ final class DriveFlowTests: XCTestCase {
         app.textFields["Title"].tap()
         app.textFields["Title"].typeText("Morning loop")
         app.buttons["Save"].tap()
-        XCTAssertTrue(app.staticTexts["Morning loop"].waitForExistence(timeout: 8))
+        let renamed = app.staticTexts["Morning loop"]
+        for _ in 0..<6 where !renamed.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.40)).press(forDuration: 0.05, thenDragTo:
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.76)))
+        }
+        XCTAssertTrue(renamed.isHittable)
         app.tabBars.buttons["Garage"].tap()
         app.buttons["Add first vehicle"].tap()
         XCTAssertTrue(app.navigationBars["Vehicle details"].waitForExistence(timeout: 8))

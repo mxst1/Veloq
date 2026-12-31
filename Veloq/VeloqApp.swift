@@ -8,7 +8,11 @@ struct VeloqApp: App {
         if ProcessInfo.processInfo.arguments.contains("-ui-isolated") {
             let testID = ProcessInfo.processInfo.environment["VELOQ_TEST_ID"].flatMap(UUID.init(uuidString:)) ?? UUID()
             let suite = "test." + testID.uuidString
-            _recorder = StateObject(wrappedValue: Recorder(folder: FileManager.default.temporaryDirectory.appendingPathComponent(suite), defaults: UserDefaults(suiteName: suite)!, laboratory: ProcessInfo.processInfo.arguments.contains("-ui-replay")))
+            let isolated = Recorder(folder: FileManager.default.temporaryDirectory.appendingPathComponent(suite), defaults: UserDefaults(suiteName: suite)!, laboratory: ProcessInfo.processInfo.arguments.contains("-ui-replay"))
+            if ProcessInfo.processInfo.arguments.contains("-ui-progression-fixture") {
+                ProgressionFixture.seed(isolated)
+            }
+            _recorder = StateObject(wrappedValue: isolated)
             return
         }
         #endif
@@ -35,7 +39,6 @@ struct VeloqApp: App {
         }
     }
 }
-
 enum SectionTab: Hashable { case home, drive, history, garage, social }
 
 struct Root: View {
@@ -143,7 +146,8 @@ struct HomeView: View {
     @Binding var tab: SectionTab
     @State private var settings = false
     var body: some View {
-        let stats = DriverStats(drives: app.history), u = app.prefs.units
+        let record = ProgressionSnapshot(drives: app.history, vehicles: app.garage), u = app.prefs.units
+        let stats = record.totals
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack { Brand(); Spacer(); Button { settings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }.accessibilityLabel("Settings") }
@@ -161,7 +165,7 @@ struct HomeView: View {
                 HStack {
                     DataCell(label: "Total distance", value: reading(u.length(stats.distance), digits: 1), unit: u.distanceLabel)
                     DataCell(label: "Drive time", value: duration(stats.seconds))
-                    DataCell(label: "Drives", value: String(stats.drives.count))
+                    DataCell(label: "Drives", value: String(stats.tripCount))
                 }
                 Divider()
                 HStack { Text("Last outing").font(.headline); Spacer(); if !app.history.isEmpty { Button("History") { tab = .history } } }
@@ -172,10 +176,13 @@ struct HomeView: View {
                         .font(.subheadline).foregroundStyle(p.muted)
                 }
                 Divider()
-                NavigationLink { PersonalStats() } label: {
+                NavigationLink { ProgressionView() } label: {
                     HStack {
-                        Image(systemName: "flag.checkered").foregroundStyle(p.accent)
-                        VStack(alignment: .leading) { Text("Driver record").font(.headline); Text("Level " + String(stats.level) + " · " + String(stats.xp) + " XP").font(.caption).foregroundStyle(p.muted) }
+                        Image(systemName: "medal.fill").foregroundStyle(p.accent)
+                        VStack(alignment: .leading) {
+                            Text("Driver record").font(.headline)
+                            Text("\(record.unlockedCount) of \(record.achievements.count) milestones earned").font(.caption).foregroundStyle(p.muted)
+                        }
                         Spacer(); Image(systemName: "chevron.right")
                     }
                     .frame(minHeight: 44)
@@ -185,37 +192,3 @@ struct HomeView: View {
         }.background(p.paper).toolbar(.hidden, for: .navigationBar).sheet(isPresented: $settings) { SettingsView() }
     }
 }
-
-struct PersonalStats: View {
-    @EnvironmentObject var app: Recorder
-    var body: some View {
-        let s = DriverStats(drives: app.history), u = app.prefs.units
-        let month = app.history.filter { Calendar.current.isDate($0.started, equalTo: Date(), toGranularity: .month) }
-        List {
-            Section("Lifetime") {
-                LabeledContent("Total distance", value: reading(u.length(s.distance), digits: 1) + " " + u.distanceLabel)
-                LabeledContent("Average outing", value: reading(u.length(s.averageDistance), digits: 1) + " " + u.distanceLabel)
-                LabeledContent("Drive time", value: duration(s.seconds))
-                LabeledContent("Ascent", value: reading(u.height(s.climb)) + " " + u.heightLabel)
-            }
-            Section(Date().formatted(.dateTime.month(.wide).year())) {
-                LabeledContent("Drives", value: String(month.count))
-                LabeledContent("Distance", value: reading(u.length(DriverStats(drives: month).distance), digits: 1) + " " + u.distanceLabel)
-            }
-            Section("Level " + String(s.level)) {
-                ProgressView(value: Double(s.xp % 100), total: 100)
-                Text("25 XP for the first recorded drive of at least 100 m each day. Every 100 XP earns a level.").font(.footnote)
-            }
-            Section("Milestones") {
-                badge("First outing", "flag", !s.drives.isEmpty)
-                badge("First vehicle", "car.side", !app.garage.isEmpty)
-                badge("Three days on record", "calendar", s.days.count >= 3)
-                badge("100 km recorded", "road.lanes", s.distance >= 100_000)
-            }
-        }.navigationTitle("Driver record").toolbar(.visible, for: .navigationBar)
-    }
-    func badge(_ name: String, _ icon: String, _ earned: Bool) -> some View {
-        HStack { Label(name, systemImage: icon); Spacer(); Image(systemName: earned ? "checkmark.seal.fill" : "lock").accessibilityLabel(earned ? "Earned" : "Locked") }
-    }
-}
-

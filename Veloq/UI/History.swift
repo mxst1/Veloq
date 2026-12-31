@@ -79,6 +79,7 @@ struct DriveDetail: View {
     @State private var playing = false
     @State private var editing = false
     @State private var deleting = false
+    @State private var sharing = false
     @State private var title = ""
     @State private var notes = ""
     @State private var exporting = false
@@ -88,26 +89,20 @@ struct DriveDetail: View {
             if let d = app.history.first(where: { $0.id == id }) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        Caption(d.vehicleName.nonempty ?? "Open drive").foregroundStyle(p.muted)
-                        Text(d.name).font(.title.bold())
-                        if !d.notes.isEmpty { Text(d.notes).foregroundStyle(p.muted) }
+                        DriveRecapSummary(drive: d, points: points, units: app.prefs.units) { sharing = true }
                         if points.isEmpty {
                             ContentUnavailableView("No route samples", systemImage: "antenna.radiowaves.left.and.right", description: Text("This drive ended before a usable GPS fix arrived."))
-                        } else { inspection }
-                        let u = app.prefs.units
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], alignment: .leading, spacing: 15) {
-                            DataCell(label: "Distance", value: reading(u.length(d.distance), digits: 2), unit: u.distanceLabel)
-                            DataCell(label: "Elapsed", value: duration(d.seconds))
-                            DataCell(label: "Moving", value: duration(d.moving))
-                            DataCell(label: "Moving average", value: reading(d.meanSpeed.map(u.speed)), unit: u.speedLabel)
-                            DataCell(label: "Peak speed", value: reading(d.peak.map(u.speed)), unit: u.speedLabel)
-                            DataCell(label: "Ascent", value: reading(u.height(d.climb)), unit: u.heightLabel)
-                            DataCell(label: "Peak braking", value: reading(d.hardestBrake, digits: 1), unit: "m/s²")
+                        } else {
+                            VStack(alignment: .leading, spacing: 13) {
+                                Caption("Explore recorded route").foregroundStyle(p.muted)
+                                inspection
+                            }
                         }
                         if d.courseSession == true { CourseRecap(runs: courseRuns) }
                     }.padding(18)
                 }.navigationTitle("Drive record").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Menu {
+                        Button("Share recap image", systemImage: "square.and.arrow.up") { sharing = true }
                         Button("Edit title and notes") { title = d.title; notes = d.notes; editing = true }
                         Button("Export GPX") { document = RouteDocument(text: RouteExport.gpx(points), ext: "gpx"); exporting = true }
                         Button("Export CSV") { document = RouteDocument(text: RouteExport.csv(points), ext: "csv"); exporting = true }
@@ -120,6 +115,9 @@ struct DriveDetail: View {
                     }
                     .confirmationDialog("Delete this drive and its samples?", isPresented: $deleting, titleVisibility: .visible) {
                         Button("Delete drive", role: .destructive) { app.remove(d); if !app.history.contains(where: { $0.id == id }) { dismiss() } }
+                    }
+                    .sheet(isPresented: $sharing) {
+                        DriveSharePreview(drive: d, points: points, units: app.prefs.units)
                     }
                     .sheet(isPresented: $editing) {
                         NavigationStack { Form { TextField("Title", text: $title); TextField("Notes", text: $notes, axis: .vertical) }
@@ -137,7 +135,7 @@ struct DriveDetail: View {
             }
         }
             .task(id: playing) {
-                guard playing else { return }
+                guard playing, points.indices.contains(index), points.count > 1 else { return }
                 let wall = Date(), start = points[index].time
                 while !Task.isCancelled && index + 1 < points.count {
                     try? await Task.sleep(for: .milliseconds(100))

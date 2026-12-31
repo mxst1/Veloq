@@ -1,0 +1,170 @@
+import Foundation
+
+/// A retrospective of actual saved records, not a reward system for driving faster,
+/// farther on purpose, or keeping a consecutive-day streak. Nothing is persisted
+/// separately from the logbook, so deletions and edits immediately reconcile it.
+struct RecordedDriveTotals: Equatable {
+    let tripCount: Int
+    let distance: Double      // metres
+    let seconds: Double       // recording time, excluding pauses
+    let moving: Double        // measured moving time
+    let climb: Double         // metres
+    let recordedDays: Int     // distinct UTC start dates
+
+    var meanSpeed: Double? {
+        guard moving > 0 else { return nil }
+        let estimate = distance / moving
+        return (0...85).contains(estimate) ? estimate : nil
+    }
+    var averageDistance: Double { tripCount > 0 ? distance / Double(tripCount) : 0 }
+
+    fileprivate init(validDrives: [Drive], calendar: Calendar) {
+        tripCount = validDrives.count
+        // The snapshot sorts records before summing, keeping results independent of
+        // repository iteration order (including floating-point addition order).
+        distance = validDrives.reduce(0) { $0 + $1.distance }
+        seconds = validDrives.reduce(0) { $0 + $1.seconds }
+        moving = validDrives.reduce(0) { $0 + $1.moving }
+        climb = validDrives.reduce(0) { $0 + $1.climb }
+        recordedDays = Set(validDrives.map { calendar.startOfDay(for: $0.started) }).count
+    }
+}
+
+struct VehicleDriveStats: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let isArchived: Bool
+    let totals: RecordedDriveTotals
+    var isInGarage: Bool { !isArchived }
+}
+
+struct DriveAchievement: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let detail: String
+    let symbol: String
+    let current: Int
+    let target: Int
+    var fraction: Double { min(1, Double(current) / Double(target)) }
+    var isUnlocked: Bool { current >= target }
+
+    fileprivate init(_ id: String, _ title: String, _ detail: String, _ symbol: String, current: Int, target: Int) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.current = min(target, max(0, current))
+        self.target = target
+    }
+}
+
+struct ProgressionSnapshot {
+    let totals: RecordedDriveTotals
+    let thisMonth: RecordedDriveTotals
+    let vehicleStats: [VehicleDriveStats]
+    let unassignedTotals: RecordedDriveTotals
+    let achievements: [DriveAchievement]
+
+    var unlockedCount: Int { achievements.lazy.filter(\.isUnlocked).count }
+    // Finite milestones, not repeatable XP per trip/day or a live objective.
+    var xp: Int { unlockedCount * 100 }
+    var level: Int { 1 + unlockedCount / 3 }
+    var xpWithinLevel: Int { unlockedCount == achievements.count ? 300 : xp % 300 }
+    var xpToLevel: Int { unlockedCount == achievements.count ? 0 : 300 - xpWithinLevel }
+    var levelProgress: Double { unlockedCount == achievements.count ? 1 : Double(xpWithinLevel) / 300 }
+
+    init(drives: [Drive], vehicles: [Vehicle] = [], now: Date = Date()) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let recorded = Self.uniqueRecords(drives)
+        let total = RecordedDriveTotals(validDrives: recorded, calendar: calendar)
+        totals = total
+        if Self.validDate(now), let month = calendar.dateInterval(of: .month, for: now) {
+            thisMonth = RecordedDriveTotals(validDrives: recorded.filter {
+                $0.started >= month.start && $0.started < month.end
+            }, calendar: calendar)
+        } else {
+            thisMonth = RecordedDriveTotals(validDrives: [], calendar: calendar)
+        }
+        let assigned = Dictionary(grouping: recorded.filter { $0.vehicleID != nil }) { $0.vehicleID! }
+        unassignedTotals = RecordedDriveTotals(validDrives: recorded.filter { $0.vehicleID == nil }, calendar: calendar)
+
+        // A removed garage entry doesn't erase the historic vehicle or its drives.
+        // A newly added vehicle with the same name has a different UUID.
+        let garage = Dictionary(grouping: vehicles, by: \.id).mapValues { duplicates in
+            duplicates.map(\.name).map(Self.cleanName).filter { !$0.isEmpty }.min() ?? "Vehicle"
+        }
+        vehicleStats = Set(garage.keys).union(assigned.keys).sorted { a, b in
+            let aArchived = garage[a] == nil, bArchived = garage[b] == nil
+            if aArchived != bArchived { return !aArchived }
+            return a.uuidString < b.uuidString
+        }.map { id in
+            let local = assigned[id] ?? []
+            let latestName = local.lazy.map { Self.cleanName($0.vehicleName) }.first { !$0.isEmpty }
+            let name = garage[id] ?? latestName ?? "Former vehicle"
+            return VehicleDriveStats(id: id, name: name, isArchived: garage[id] == nil,
+                                     totals: RecordedDriveTotals(validDrives: local, calendar: calendar))
+        }
+
+        // Keep these IDs and thresholds stable. Progress is calculated in SI units
+        // so switching miles/km cannot unlock or revoke a milestone. No performance
+        // rankings, speed or acceleration awards, streaks, or region claims.
+        func kilometres(_ target: Int) -> Int { Int(min(Double(target), total.distance / 1_000)) }
+        achievements = [
+            DriveAchievement("first-outing", "First outing", "1 recorded trip", "flag", current: total.tripCount, target: 1),
+            DriveAchievement("first-vehicle", "On the logbook", "1 vehicle with a recorded trip", "car.side", current: assigned.count, target: 1),
+            DriveAchievement("five-outings", "The collection", "5 recorded trips", "book.closed", current: total.tripCount, target: 5),
+            DriveAchievement("three-recorded-days", "Across the days", "3 recorded UTC dates, not necessarily consecutive", "calendar", current: total.recordedDays, target: 3),
+            DriveAchievement("ten-recorded-days", "Pages of the journey", "10 recorded UTC dates, not necessarily consecutive", "calendar.badge.clock", current: total.recordedDays, target: 10),
+            DriveAchievement("ten-km", "Road journal", "10 km in recorded trips", "road.lanes", current: kilometres(10), target: 10),
+            DriveAchievement("hundred-km", "Hundred on record", "100 km in recorded trips", "signpost.right", current: kilometres(100), target: 100),
+            DriveAchievement("five-hundred-km", "The long archive", "500 km in recorded trips", "map", current: kilometres(500), target: 500),
+            DriveAchievement("two-vehicles", "Different wheels", "2 different vehicles with recorded trips", "car.2", current: assigned.count, target: 2)
+        ]
+    }
+
+    /// Finished is necessary but not sufficient: a saved empty session (no usable
+    /// GPS, stationary) is still in History; it is not a measured trip. Validate
+    /// summaries before counting; no route file, UI state, or external service.
+    static func isRecordedTrip(_ drive: Drive) -> Bool {
+        guard drive.state == .finished, let end = drive.ended,
+              validDate(drive.started), validDate(drive.checkpoint), validDate(end),
+              end > drive.started, drive.checkpoint >= drive.started,
+              drive.checkpoint.timeIntervalSince(end) <= 1,
+              drive.seconds.isFinite, drive.seconds > 0,
+              drive.moving.isFinite, drive.moving > 0,
+              drive.distance.isFinite, drive.distance > 0,
+              drive.climb.isFinite, drive.climb >= 0 else { return false }
+        // The receiver can accept a fix up to one second ahead of the clock;
+        // tolerate that explicitly, not truly impossible duration/distance data.
+        let duration = end.timeIntervalSince(drive.started)
+        return drive.seconds <= duration + 1.001 && drive.moving <= drive.seconds + 0.001
+            && drive.distance <= 85 * drive.seconds + 0.001
+            && drive.climb <= 85 * duration + 500 // grossly corrupt altitude totals
+    }
+
+    private static func validDate(_ date: Date) -> Bool {
+        // Bound Foundation calendar operations to civil dates (years 1...9999).
+        (-62_135_596_800...253_402_300_799).contains(date.timeIntervalSince1970)
+    }
+
+    private static func uniqueRecords(_ drives: [Drive]) -> [Drive] {
+        Dictionary(grouping: drives.filter(isRecordedTrip), by: \.id).values.compactMap { copies -> Drive? in
+            // Database IDs are unique. Duplicate snapshots can only represent the
+            // same measurement, possibly with edited notes/title/name. Conflicting
+            // valid measurements sharing an ID are ambiguous; don't inflate totals.
+            guard let first = copies.min(by: { $0.vehicleName < $1.vehicleName }), copies.allSatisfy({ d in
+                d.started == first.started && d.checkpoint == first.checkpoint && d.ended == first.ended
+                    && d.vehicleID == first.vehicleID && d.seconds == first.seconds && d.moving == first.moving
+                    && d.distance == first.distance && d.climb == first.climb
+            }) else { return nil }
+            return first
+        }.sorted {
+            $0.started == $1.started ? $0.id.uuidString < $1.id.uuidString : $0.started > $1.started
+        }
+    }
+
+    private static func cleanName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
