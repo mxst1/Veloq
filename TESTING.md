@@ -57,3 +57,7 @@ Initial acceptance targets under open sky are at most 10 m of parked distance in
 
 For each run, note the iPhone model, iOS version, mounting position, start/end times and reference instrument. Keep routes private. Check the reference receiver's own uncertainty before interpreting a difference.
 
+
+## Drive Status Live Activity (iOS 26 CarPlay)
+
+Automated checks validate legacy default-off consent, eligible ordinary recording, stale/paused elapsed behavior, units, invalid input, rate limits, exclusion of sensitive fields, settings toggle, and embedding a correct device WidgetKit extension without provisioning. These do not demonstrate installation or rendering on a physical CarPlay display. Sign the containing app and embedded extension together (preserve your existing app bundle identity so your logbook stays installed). While parked on iOS 26: enable Live Activities in the system if necessary; enable Veloq Settings → Drive status in CarPlay; start an ordinary recording and check the Lock Screen/Dynamic Island, then CarPlay Dashboard. Verify elapsed advances, distance is labelled latest recorded, pausing/finishing/disabling clears the card, and no routes, speeds or vehicle identity appear. Verify that without the toggle nothing is displayed, and that stale status is visible if updates stop. Do not attempt to interact with the phone while driving. A sideloader stripping the widget extension or failing provisioning is an installation blocker, not evidence CarPlay works. No dedicated CarPlay entitlement is requested by this Live Activity.

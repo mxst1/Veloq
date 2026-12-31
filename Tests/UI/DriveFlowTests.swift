@@ -127,6 +127,21 @@ final class DriveFlowTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.buttons["Theme"].tap()
         app.buttons["Pulse"].tap()
+        // This isolated recorder can persist the preference but cannot create
+        // an ActivityKit card. Default must be OFF and both directions work.
+        let liveCard = app.switches["drive-live-activity-toggle"]
+        for _ in 0..<12 where !liveCard.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.77)).press(forDuration: 0.05, thenDragTo:
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40)))
+        }
+        XCTAssertTrue(liveCard.isHittable, "Live Activity opt-in must be reachable in Settings.")
+        XCTAssertEqual(liveCard.value as? String, "0")
+        liveCard.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: liveCard)
+        XCTAssertEqual(XCTWaiter.wait(for: [on], timeout: 5), .completed)
+        liveCard.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: liveCard)
+        XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed)
         app.buttons["Done"].tap()
         shot("08-pulse-dashboard")
         app.tabBars.buttons["History"].tap()

@@ -10,7 +10,17 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     @Published private(set) var garage: [Vehicle] = []
     @Published private(set) var route: [TrackPoint] = []
     @Published private(set) var indicatedSpeed: Double?
-    @Published var prefs: Preferences { didSet { storePreferences() } }
+    @Published var prefs: Preferences {
+        didSet {
+            storePreferences()
+            if oldValue.driveLiveActivityEnabled && !prefs.driveLiveActivityEnabled {
+                driveActivity?.end()
+            } else if prefs.driveLiveActivityEnabled, oldValue.units != prefs.units, let current {
+                driveActivity?.observe(drive: current, units: prefs.units, transition: true)
+            }
+            // Enabling mid-trip does not start an activity. Only begin/resume can.
+        }
+    }
     @Published var message: String?
     @Published var denied = false
     @Published var waiting = false
@@ -20,6 +30,8 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     @Published private(set) var storeReady = false
     private let defaults: UserDefaults
     private var book: Logbook?
+    // Never initialize ActivityKit for replay, isolated simulator or other test logbooks.
+    private var driveActivity: DriveActivityManager?
     private lazy var location: CLLocationManager = {
         let manager = CLLocationManager()
         manager.delegate = self
@@ -76,6 +88,11 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             }
             storeReady = true
         } catch { message = error.localizedDescription }
+        if folder == nil && !laboratory {
+            let manager = DriveActivityManager()
+            driveActivity = manager
+            manager.endOrphansOnLaunch()
+        }
         #if DEBUG && targetEnvironment(simulator)
         // A host-driven native receiver check runs outside XCTest. It can only
         // use a fresh, explicitly identified simulator test logbook.
@@ -285,6 +302,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             return
         }
         #endif
+        driveActivity?.begin(drive: session, units: prefs.units, optedIn: prefs.driveLiveActivityEnabled)
         location.allowsBackgroundLocationUpdates = true
         reducedAccuracy = location.accuracyAuthorization == .reducedAccuracy
         location.showsBackgroundLocationIndicator = true
@@ -303,7 +321,13 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
     func checkpoint() {
         guard var d = current, d.state == .recording else { return }
         d.tick(Date())
-        do { try book?.save(d); current = d } catch { failRecording(error) }
+        do {
+            try book?.save(d)
+            current = d
+            if prefs.driveLiveActivityEnabled {
+                driveActivity?.observe(drive: d, units: prefs.units)
+            }
+        } catch { failRecording(error) }
     }
     func pause() {
         guard var d = current, d.state == .recording else { return }
@@ -311,7 +335,13 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         d.state = .paused
         stopSensors()
         current = d
-        do { try book?.save(d) } catch { message = error.localizedDescription }
+        do {
+            try book?.save(d)
+            driveActivity?.end(drive: d, units: prefs.units)
+        } catch {
+            driveActivity?.end()
+            message = error.localizedDescription
+        }
     }
     func end() {
         guard var d = current else { return }
@@ -321,6 +351,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         d.state = .finished
         do {
             try book?.save(d)
+            driveActivity?.end(drive: d, units: prefs.units)
             stopSensors()
             current = nil
             route = []
@@ -339,6 +370,7 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
         indicatedSpeed = nil
     }
     private func failRecording(_ error: Error) {
+        driveActivity?.end()
         stopSensors()
         current?.state = .paused
         message = "Recording paused. " + error.localizedDescription
@@ -378,6 +410,9 @@ final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationMana
             route.append(p)
             current = d
             indicatedSpeed = engine.displaySpeed
+            if prefs.driveLiveActivityEnabled {
+                driveActivity?.observe(drive: d, units: prefs.units)
+            }
         } catch { failRecording(error) }
     }
     func fresh(_ date: Date) -> TrackPoint? {

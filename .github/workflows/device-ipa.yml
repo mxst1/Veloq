@@ -9,6 +9,7 @@ on:
       - scripts/resolve-ios-packages.sh
       - scripts/check-maplibre-package.py
       - 'Veloq/**'
+      - 'Widgets/**'
       - 'Veloq.xcodeproj/**'
       - 'Config/**'
   workflow_dispatch:

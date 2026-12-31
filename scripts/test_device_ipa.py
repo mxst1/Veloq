@@ -37,12 +37,15 @@ class DeviceIPA(unittest.TestCase):
         self.app = self.root / "Veloq.app"
         self.framework = self.app / "Frameworks/MapLibre.framework"
         self.framework.mkdir(parents=True)
+        self.extension = self.app / "PlugIns/VeloqDriveActivity.appex"
+        self.extension.mkdir(parents=True)
         self.ipa = self.root / "synthetic-not-installable.ipa"
         (self.app / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "app.veloq.logbook", "CFBundlePackageType": "APPL",
             "CFBundleSupportedPlatforms": ["iPhoneOS"], "DTPlatformName": "iphoneos",
             "MinimumOSVersion": "17.0", "UIDeviceFamily": [1], "CFBundleExecutable": "Veloq",
             "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1",
+            "NSSupportsLiveActivities": True,
         }))
         (self.framework / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "com.maplibre.mapbox", "CFBundlePackageType": "FMWK",
@@ -50,6 +53,14 @@ class DeviceIPA(unittest.TestCase):
             "MinimumOSVersion": "15.5", "CFBundleExecutable": "MapLibre",
             "CFBundleShortVersionString": verifier.MAPLIBRE_VERSION,
         }))
+        (self.extension / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "app.veloq.logbook.DriveActivity", "CFBundlePackageType": "XPC!",
+            "CFBundleSupportedPlatforms": ["iPhoneOS"], "DTPlatformName": "iphoneos",
+            "MinimumOSVersion": "17.0", "UIDeviceFamily": [1], "CFBundleExecutable": "VeloqDriveActivity",
+            "CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1",
+            "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"},
+        }))
+        (self.extension / "VeloqDriveActivity").write_bytes(binary(linked=False))
         (self.app / "Veloq").write_bytes(binary())
         (self.framework / "MapLibre").write_bytes(binary(kind=6, minimum=verifier.IOS15_5))
         (self.framework / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({"NSPrivacyTracking": False}))
@@ -81,6 +92,33 @@ class DeviceIPA(unittest.TestCase):
         self.assertTrue(result["mapLibreFrameworkEmbedded"])
         self.assertEqual(result["mapLibreVersion"], verifier.MAPLIBRE_VERSION)
         self.assertTrue(result["requiresSigningBeforeInstallation"])
+        self.assertTrue(result["carPlayLiveActivities"])
+        self.assertFalse(result["carPlay"])
+        self.assertTrue(result["widgetExtensionEmbedded"])
+        self.assertEqual(result["widgetBundleIdentifier"], "app.veloq.logbook.DriveActivity")
+
+    def test_missing_widget_rejected(self):
+        self.extension.rename(self.extension.with_name("Wrong.appex"))
+        with self.assertRaisesRegex(AssertionError, "extension not embedded"):
+            self.verify()
+
+    def test_simulator_widget_rejected(self):
+        (self.extension / "VeloqDriveActivity").write_bytes(binary(platform=7, linked=False))
+        with self.assertRaisesRegex(AssertionError, "Wrong Mach-O platform"):
+            self.verify()
+
+    def test_widget_cannot_have_a_mobileprovision(self):
+        (self.extension / "embedded.mobileprovision").write_bytes(b"fake")
+        with self.assertRaises(AssertionError):
+            self.verify()
+
+    def test_widget_disabled_flag_rejected(self):
+        path = self.app / "Info.plist"
+        info = plistlib.loads(path.read_bytes())
+        info["NSSupportsLiveActivities"] = False
+        path.write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(AssertionError, "does not enable Live Activities"):
+            self.verify()
 
     def test_simulator_framework_rejected(self):
         (self.framework / "MapLibre").write_bytes(binary(kind=6, platform=7, minimum=verifier.IOS15_5))

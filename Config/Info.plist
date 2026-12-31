@@ -19,5 +19,6 @@
 <key>VeloqSupabaseURL</key><string>$(VELOQ_SUPABASE_URL)</string>
 <key>VeloqSupabasePublishableKey</key><string>$(VELOQ_SUPABASE_PUBLISHABLE_KEY)</string>
 <key>VeloqHostedSignupEnabled</key><string>$(VELOQ_HOSTED_SIGNUP_ENABLED)</string>
+<key>NSSupportsLiveActivities</key><true/>
 <key>UIBackgroundModes</key><array><string>location</string></array>
 </dict></plist>

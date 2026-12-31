@@ -30,7 +30,7 @@ Run `swift test` on macOS for the sensor filter and SQLite logbook. Run `bash sc
 
 ## Project status
 
-This is the local-first iPhone app plus a managed private social beta and a separate self-hosted development service. Device calibration, locked-screen endurance, battery testing, native regression testing of the new features and two-phone network acceptance are still open. The optional CarPlay prototype is not enabled and requires Apple approval; no general-public launch or Android build is included. [Roadmap](ROADMAP.md) · [Field tests](TESTING.md)
+This is the local-first iPhone app plus a managed private social beta and a separate self-hosted development service. Device calibration, locked-screen endurance, battery testing, native regression testing of the new features and two-phone network acceptance are still open. The independent full CarPlay template app remains disabled and requires Apple approval; the opt-in Drive Status Live Activity is included for compatible iOS releases, subject to device signing and testing; no general-public launch or Android build is included. [Roadmap](ROADMAP.md) · [Field tests](TESTING.md)
 
 For implementation details, see the [recorder architecture](ARCHITECTURE.md), [drive assists](DRIVE-ASSISTS.md), [development notes](DEVELOPMENT.md), [privacy notes](PRIVACY.md), [private service](server/README.md) and [change log](CHANGELOG.md).
 
@@ -38,3 +38,7 @@ For implementation details, see the [recorder architecture](ARCHITECTURE.md), [d
 ## Dec. 30 verification
 
 The map-customization checkpoint (`b80649ef`, checks run 52877104541) passed 35 native core tests, 10 private server tests, the Apple SDK build and all 14 compact/large simulator UI tests, including the offline MapLibre render fixture. The mandatory native GPS receiver checks did not pass on either hosted simulator; diagnostic Apple location clients also failed to produce sustained moving fixes. The separate unsigned iPhone device build succeeded (run 52877104443), but installation and physical GPS performance remain unverified. Progression and drive recap changes require a fresh native core, UI and device build; see [field tests](TESTING.md).
+
+## Drive Status on iPhone and CarPlay
+
+In Settings, turn on **Drive status in CarPlay** before you start or resume an ordinary drive while parked. The opt-in Live Activity includes recording status, elapsed time and the latest recorded distance (not live speed). iOS 26 automatically presents supported Live Activities in CarPlay; iOS 17+ can show the Lock Screen and Dynamic Island presentations. Pause, finish or turn the setting off to dismiss it. No route, car identity, account or performance information enters the card. iOS controls whether and when a Live Activity appears; an update can be delayed. A full CarPlay app or static garage widget is not included. The embedded WidgetKit extension must be individually signed alongside the app; free personal-team signing with a Windows sideloader and real CarPlay presentation need verification on a compatible phone/vehicle. See [Apple's CarPlay developer guidance](https://developer.apple.com/videos/play/wwdc2025/216/).

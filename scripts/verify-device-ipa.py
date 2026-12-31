@@ -69,6 +69,8 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
     assert not info.get("NSAppTransportSecurity", {}).get("NSExceptionDomains")
     assert not info.get("NSAppTransportSecurity", {}).get("NSAllowsArbitraryLoads")
     assert "CPTemplateApplicationSceneSessionRoleApplication" not in str(info)
+    assert info.get("NSSupportsLiveActivities") is True, "Host does not enable Live Activities"
+    assert not info.get("NSSupportsLiveActivitiesFrequentUpdates"), "Unnecessary frequent update flag"
     assert not (app / "embedded.mobileprovision").exists()
     assert not (app / "_CodeSignature" / "CodeResources").exists()
     assert not list(app.glob("*.debug.dylib"))
@@ -80,6 +82,33 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
     assert app_mach["minimum"] == IOS17
     for sentinel in (b"native-live.json", b"-qa-native-receiver", b"NativeLocationProbeView", b"CarPlayLogbookScene"):
         assert sentinel not in binary, f"Debug or optional CarPlay code present: {sentinel!r}"
+
+    # A locally updated ActivityKit widget extension requires ordinary extension
+    # signing at installation, not a CarPlay entitlement or App Group.
+    extension = app / "PlugIns/VeloqDriveActivity.appex"
+    assert extension.is_dir(), "Drive Activity extension not embedded"
+    assert list((app / "PlugIns").glob("*.appex")) == [extension], "Unexpected extensions"
+    extension_info = plistlib.loads((extension / "Info.plist").read_bytes())
+    assert extension_info["CFBundleIdentifier"] == "app.veloq.logbook.DriveActivity"
+    assert extension_info["CFBundlePackageType"] == "XPC!"
+    assert extension_info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
+    assert extension_info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
+    assert extension_info["DTPlatformName"] == "iphoneos"
+    assert extension_info["MinimumOSVersion"] == info["MinimumOSVersion"]
+    assert extension_info["UIDeviceFamily"] == [1]
+    assert extension_info["CFBundleShortVersionString"] == info["CFBundleShortVersionString"]
+    assert extension_info["CFBundleVersion"] == info["CFBundleVersion"]
+    assert not (extension / "embedded.mobileprovision").exists()
+    assert not (extension / "_CodeSignature" / "CodeResources").exists()
+    assert not list(extension.glob("*.debug.dylib"))
+    ensure_no_entitlements(extension)
+    extension_executable = extension_info["CFBundleExecutable"]
+    assert extension_executable == "VeloqDriveActivity"
+    extension_binary = (extension / extension_executable).read_bytes()
+    extension_mach = inspect_macho(extension_binary, 2)
+    assert extension_mach["minimum"] == IOS17
+    assert not any("MapLibre" in load for load in extension_mach["loads"]), "Widget must not load the map SDK"
+    assert b"-qa-native-receiver" not in extension_binary
 
     # The library was distributed as a DYNAMIC XCFramework. A link-only or a
     # simulator-only package builds but cannot launch after signing on iPhone.
@@ -111,6 +140,7 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
 
     root = "Payload/Veloq.app/"
     framework_root = root + "Frameworks/MapLibre.framework/"
+    extension_root = root + "PlugIns/VeloqDriveActivity.appex/"
     license_entry = root + licenses[0].relative_to(app).as_posix()
     with zipfile.ZipFile(ipa) as archive:
         names = archive.namelist()
@@ -118,9 +148,11 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
         assert root + "Info.plist" in names and root + executable in names
         assert archive.read(root + executable) == binary
         assert archive.read(framework_root + "MapLibre") == framework_binary
+        assert archive.read(extension_root + "Info.plist") == (extension / "Info.plist").read_bytes()
+        assert archive.read(extension_root + extension_executable) == extension_binary
         assert archive.read(license_entry) == licenses[0].read_bytes()
         assert framework_root + "PrivacyInfo.xcprivacy" in names
-        for member in (root + executable, framework_root + "MapLibre"):
+        for member in (root + executable, framework_root + "MapLibre", extension_root + extension_executable):
             assert archive.getinfo(member).external_attr >> 16 & 0o111
         assert archive.testzip() is None
     digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
@@ -135,7 +167,13 @@ def verify(app: Path, ipa: Path, revision: str) -> dict:
         "platform": "iPhoneOS (device)",
         "provisionedAndSigned": False,
         "requiresSigningBeforeInstallation": True,
-        "carPlay": False,
+        "carPlay": False,  # No entitled CarPlay template application.
+        "carPlayLiveActivities": True,  # iOS 26 presentation; hardware not tested here.
+        "widgetExtensionEmbedded": True,
+        "widgetBundleIdentifier": extension_info["CFBundleIdentifier"],
+        "widgetArchitecture": "arm64",
+        "widgetRequiresSigningBeforeInstallation": True,
+        "widgetSHA256": hashlib.sha256(extension_binary).hexdigest(),
         "mapLibreVersion": MAPLIBRE_VERSION,
         "mapLibreFrameworkEmbedded": True,
         "mapLibreFrameworkSHA256": hashlib.sha256(framework_binary).hexdigest(),

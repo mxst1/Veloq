@@ -84,6 +84,8 @@ struct Preferences: Codable {
     var headingUp = false
     var haptics = true
     var animations = true
+    // Explicit local presentation consent, never inferred from map/appearance.
+    var driveLiveActivityEnabled = false
     var activeVehicle: UUID?
 
     var usesExternalMapTiles: Bool { onboarded && map.isCustom && externalMapTilesAllowed == true }
@@ -116,11 +118,13 @@ struct Preferences: Codable {
         headingUp = try c.decodeIfPresent(Bool.self, forKey: .headingUp) ?? headingUp
         haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? haptics
         animations = try c.decodeIfPresent(Bool.self, forKey: .animations) ?? animations
+        // A malformed or missing new field must neither opt in nor erase legacy settings.
+        driveLiveActivityEnabled = (try? c.decode(Bool.self, forKey: .driveLiveActivityEnabled)) ?? false
         activeVehicle = try c.decodeIfPresent(UUID.self, forKey: .activeVehicle)
     }
 
     private enum CodingKeys: String, CodingKey {
         case onboarded, units, theme, tint, dial, widgets, map, mapDistance, boldRoute,
-             routeAccent, externalMapTilesAllowed, headingUp, haptics, animations, activeVehicle
+             routeAccent, externalMapTilesAllowed, headingUp, haptics, animations, driveLiveActivityEnabled, activeVehicle
     }
 }

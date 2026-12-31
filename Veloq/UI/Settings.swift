@@ -31,6 +31,16 @@ struct SettingsView: View {
                 } footer: {
                     Text("Choose an Apple appearance to use Apple Maps instead. Route accent changes the live track; history keeps its measurement colors.")
                 }
+                if !app.laboratory {
+                    Section {
+                        Toggle("Drive status in CarPlay", isOn: $app.prefs.driveLiveActivityEnabled)
+                            .accessibilityIdentifier("drive-live-activity-toggle")
+                    } header: {
+                        Text("Live Activity")
+                    } footer: {
+                        Text("Off by default. On your next ordinary drive, show recorded distance, elapsed time and recording status on supported iOS 26 CarPlay dashboards and the iPhone Lock Screen or Dynamic Island. Others nearby may see those totals. No route, location, speed or vehicle name is shown. Pause, finish or turn this off to remove the card. iOS controls availability.")
+                    }
+                }
                 Section("Feedback") {
                     Toggle("Selection haptics", isOn: $app.prefs.haptics)
                     Toggle("Interface animations", isOn: $app.prefs.animations)

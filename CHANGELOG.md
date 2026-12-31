@@ -1,6 +1,8 @@
 # Changes
 ## Development checkpoint — expanded iPhone features
 
+- Added default-off local Drive Status Live Activity for recording status, elapsed time, and last measured distance on supported iPhone/iOS 26 CarPlay surfaces. No full CarPlay template entitlement, push notifications, App Groups or new service. Embedded widget extension requires device signing and parked hardware acceptance.
+
 - Remade Garage with private vehicle profiles, local photos, customizable specifications, manual odometer readings, per-vehicle drive history and retrospective milestones, and dated maintenance logs. Existing vehicle IDs and trips remain; no new cloud data or upload routes.
 
 - Added private driver progression calculated from valid saved trips, monthly totals, vehicle breakdowns and fixed retrospective milestones without speed awards, streaks or live challenges.
